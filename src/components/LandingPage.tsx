@@ -101,6 +101,21 @@ const YamlLogo = ({ className = 'size-12' }: { className?: string }) => (
   </svg>
 );
 
+const XliffLogo = ({ className = 'size-12' }: { className?: string }) => (
+  <svg viewBox="0 0 32 32" className={className} fill="none">
+    <rect x="2" y="2" width="28" height="28" rx="7" fill="#4F46E5" />
+    <rect x="5" y="5" width="22" height="22" rx="4.5" stroke="#C7D2FE" strokeWidth="1.2" fill="none" opacity="0.5" />
+    <text x="16" y="19.2" textAnchor="middle" fill="#FFFFFF" fontSize="7.2" fontWeight="900" fontFamily="system-ui, -apple-system, sans-serif" letterSpacing="0.3px">XLF</text>
+  </svg>
+);
+
+const PoLogo = ({ className = 'size-12' }: { className?: string }) => (
+  <svg viewBox="0 0 32 32" className={className} fill="none">
+    <rect x="2" y="2" width="28" height="28" rx="7" fill="#7C3AED" />
+    <text x="16" y="19.5" textAnchor="middle" fill="#FFFFFF" fontSize="8.2" fontWeight="900" fontFamily="system-ui, -apple-system, sans-serif" letterSpacing="0.4px">PO</text>
+  </svg>
+);
+
 const JsonLinkLogo = ({ className = 'size-12' }: { className?: string }) => (
   <div className={`${className} relative rounded-xl bg-primary p-[2px] shadow-sm shrink-0 flex items-center justify-center`}>
     <div className="w-full h-full bg-[#090d16] rounded-[10px] flex items-center justify-center relative overflow-hidden">
@@ -145,6 +160,12 @@ const leftFormats: FormatConfig[] = [
     glow: 'bg-teal-500/35 dark:bg-teal-400/30',
     renderLogo: (cls?: string) => <JsonLinkLogo className={cls} />,
   },
+  {
+    name: 'XLIFF (.xlf / .xliff)',
+    description: 'CAT tools & translation agencies',
+    glow: 'bg-indigo-500/35 dark:bg-indigo-400/30',
+    renderLogo: (cls?: string) => <XliffLogo className={cls} />,
+  },
 ];
 
 const rightFormats: FormatConfig[] = [
@@ -171,6 +192,12 @@ const rightFormats: FormatConfig[] = [
     description: 'Clean syntax for Rails & Flutter',
     glow: 'bg-rose-500/35 dark:bg-rose-400/30',
     renderLogo: (cls?: string) => <YamlLogo className={cls} />,
+  },
+  {
+    name: 'GNU gettext (.po / .pot)',
+    description: 'WordPress, Python, PHP & Linux i18n',
+    glow: 'bg-violet-500/35 dark:bg-violet-400/30',
+    renderLogo: (cls?: string) => <PoLogo className={cls} />,
   },
 ];
 
@@ -246,7 +273,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           }
         }}
         multiple
-        accept=".json,.jsonlink,.xlsx,.xls,.csv,.yaml,.yml,.xml,.strings,.arb"
+        accept=".json,.jsonlink,.xlsx,.xls,.csv,.yaml,.yml,.xml,.strings,.arb,.xlf,.xliff,.po,.pot"
         className="hidden"
       />
 
@@ -317,7 +344,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-4 sm:grid-cols-8 gap-4 sm:gap-5 mt-8 max-w-3xl mx-auto w-full select-none px-4">
+        <div className="grid grid-cols-5 sm:grid-cols-10 gap-3 sm:gap-4 mt-8 max-w-4xl mx-auto w-full select-none px-4">
           {[...leftFormats, ...rightFormats].map((f, i) => (
             <button
               key={i}
@@ -467,6 +494,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-background/80 border border-border/70 text-foreground/90 whitespace-nowrap shadow-2xs">
                   <AppleLogo className="size-3 shrink-0" /> .strings
                 </span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-background/80 border border-border/70 text-foreground/90 whitespace-nowrap shadow-2xs">
+                  <XliffLogo className="size-3 shrink-0" /> .xlf
+                </span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-background/80 border border-border/70 text-foreground/90 whitespace-nowrap shadow-2xs">
+                  <PoLogo className="size-3 shrink-0" /> .po
+                </span>
               </div>
             </div>
 
@@ -485,7 +518,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {isDragOver ? 'Drop files now to import' : 'Click or drop translation files to open workspace'}
                 </p>
                 <p className="text-xs text-muted-foreground font-mono">
-                  JSON, Flutter ARB, Excel, CSV, YAML, Android XML &amp; iOS Strings
+                  JSON, Flutter ARB, XLIFF, GNU gettext PO, Excel, CSV, YAML, Android XML &amp; iOS Strings
                 </p>
               </div>
             </div>
@@ -495,8 +528,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       <section className="w-full border-y border-border py-6 px-4 sm:px-6">
         <p className="max-w-4xl mx-auto text-center text-sm text-muted-foreground leading-relaxed">
-          Runs in the browser with no JSON Link backend. JSON, ARB, Excel, CSV, YAML, XML, and Strings.
-          Optional AES-GCM on share links. MCP for Claude Desktop and Cursor.
+          Runs in the browser with no JSON Link backend. JSON, ARB, XLIFF, GNU gettext PO, Excel, CSV, YAML, XML, and Strings.
+          WebRTC P2P live collaboration, optional AES-GCM 256 encryption, and MCP for Claude Desktop and Cursor.
         </p>
       </section>
 
@@ -522,11 +555,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             },
             {
               title: 'ICU-safe AI translation',
-              body: 'Bring your own OpenRouter key. Placeholders stay tokenized so models cannot rewrite {user} or ICU plurals. Source strings go to OpenRouter, not to JSON Link.',
+              body: 'Bring your own OpenRouter key. Placeholders stay tokenized alongside your Glossary rules and developer context notes so models never rewrite {user} or ICU plurals. Source strings go to OpenRouter, not to JSON Link.',
             },
             {
-              title: 'Flutter ARB, Android XML, iOS Strings',
-              body: 'Round-trip ARB metadata, strings.xml, and Localizable.strings beside JSON, YAML, CSV, and Excel.',
+              title: 'Flutter ARB, Android XML, iOS Strings, XLIFF & PO',
+              body: 'Round-trip ARB metadata, strings.xml, Localizable.strings, XLIFF 1.2/2.0, and GNU gettext PO/POT beside JSON, YAML, CSV, and Excel.',
+            },
+            {
+              title: 'Pre-import collision & extra-placeholder QA',
+              body: 'Catch RFC 6901 JSON Pointer flattened-key collisions before creating a workspace, flag optional extra placeholders, prevent nested export conflicts, and compose rules in the Visual ICU Builder.',
+            },
+            {
+              title: 'Real-time WebRTC collaboration',
+              body: 'Co-edit live via Yjs CRDT with multiplayer cursors, Follow Mode, and optional AES-GCM 256 room PINs — no cloud database.',
             },
             {
               title: 'Zawgyi ⇄ Unicode',
@@ -534,11 +575,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             },
             {
               title: 'MCP for Claude Desktop and Cursor',
-              body: 'stdio JSON-RPC tools to lint missing keys and update locale files from the IDE.',
+              body: 'stdio JSON-RPC tools to lint missing keys, validate variables, and export locale bundles from the IDE.',
             },
             {
               title: 'GitHub locales sync',
-              body: 'Pull a branch, edit, and open a PR. Client-side path guards keep the write set on localization files.',
+              body: 'Pull a branch, edit, and open a PR. Client-side path guards keep the write set on localization files, with PATs protected in IndexedDB CryptoKey Vault (v2).',
             },
             {
               title: 'Vite plugin and create-jsonlink',
@@ -565,7 +606,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             {[...leftFormats, ...rightFormats].map((f, i) => (
               <div
                 key={i}
@@ -637,7 +678,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {[
               {
                 q: 'Does any translation data ever touch your servers?',
-                a: 'Never. JSON Link has zero backend servers, zero databases, and zero tracking. All parsing, validation, AES-256 encryption, and export generation take place 100% inside your browser tab via Web Workers and Web Crypto. (The only external network requests occur if you explicitly opt-in: direct BYOK calls to OpenRouter for AI translation, or direct calls to GitHub’s official REST API for repository sync).',
+                a: 'Never. JSON Link has zero backend servers, zero translation databases, and zero tracking. All parsing, validation, AES-GCM 256 encryption, and export generation take place 100% inside your browser tab via Web Crypto and IndexedDB. (External requests occur only if you explicitly opt in: BYOK calls to OpenRouter, GitHub REST API sync, or WebRTC signaling relays for live collaboration).',
               },
               {
                 q: 'How does sharing work without a database?',
@@ -645,7 +686,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               },
               {
                 q: 'How does AI translation preserve variables and ICU plural formats?',
-                a: 'JSON Link parses strings into tokens before sending them to OpenRouter. ICU structures like {count, plural, one{#} other{#}}, Mustache tokens {user}, and printf formats (%s, %d) are shielded with strict grammatical preservation prompts so AI models never alter code identifiers.',
+                a: 'JSON Link parses strings into tokens before sending them to OpenRouter and enforces your Glossary rules and developer context notes in the prompt. ICU structures like {count, plural, one{#} other{#}}, Mustache tokens {user}, and printf formats (%s, %d) are shielded so AI models never alter code identifiers.',
               },
               {
                 q: 'Can I install JSON Link as an offline desktop application?',
@@ -657,7 +698,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               },
               {
                 q: 'How does GitHub Sync work, and is it safe to use my Personal Access Token?',
-                a: 'GitHub Sync operates 100% client-side directly within your browser using official GitHub REST and Git Data APIs with zero intermediary servers. Your PAT is stored locally in your browser\'s localStorage for convenience (we recommend fine-grained tokens with minimal repo access and short expiry). While GitHub tokens grant technical repository permissions, JSON Link\'s client-side app filter strictly blocks non-locales paths—ensuring only authorized localization files (.json, .arb, .yaml, .xml, .strings) can ever be read or committed.',
+                a: 'GitHub Sync operates 100% client-side directly within your browser using official GitHub REST and Git Data APIs with zero intermediary servers. Your PAT is encrypted with a device-local non-extractable Web Crypto AES-GCM 256 CryptoKey stored in IndexedDB (v2). JSON Link’s client-side path filter strictly blocks non-locales paths—ensuring only authorized localization files (.json, .arb, .yaml, .xml, .strings, .xlf, .xliff, .po, .pot) can ever be read or committed.',
               },
               {
                 q: 'Can I drop JSON Link exports directly into my existing React + Vite project?',

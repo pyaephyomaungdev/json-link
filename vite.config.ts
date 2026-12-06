@@ -8,6 +8,95 @@ import { prerenderDist, renderRouteHtml, routeForUrl } from './scripts/prerender
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
+function attachYjsSignaling(httpServer: { on: (event: string, listener: (...args: any[]) => void) => void } | null) {
+  if (!httpServer) return;
+  import('ws').then(({ WebSocketServer, WebSocket }) => {
+    const wss = new WebSocketServer({ noServer: true });
+    const topics = new Map<string, Set<InstanceType<typeof WebSocket>>>();
+
+    const send = (conn: InstanceType<typeof WebSocket>, message: unknown) => {
+      if (conn.readyState === WebSocket.OPEN) {
+        try {
+          conn.send(JSON.stringify(message));
+        } catch {
+          conn.close();
+        }
+      }
+    };
+
+    wss.on('connection', (conn) => {
+      const subscribedTopics = new Set<string>();
+
+      conn.on('close', () => {
+        subscribedTopics.forEach((topicName) => {
+          const subs = topics.get(topicName);
+          if (subs) {
+            subs.delete(conn);
+            if (subs.size === 0) {
+              topics.delete(topicName);
+            }
+          }
+        });
+        subscribedTopics.clear();
+      });
+
+      conn.on('message', (raw) => {
+        try {
+          const message = JSON.parse(raw.toString());
+          if (message && message.type) {
+            switch (message.type) {
+              case 'subscribe':
+                (message.topics || []).forEach((topicName: string) => {
+                  if (typeof topicName === 'string') {
+                    let subs = topics.get(topicName);
+                    if (!subs) {
+                      subs = new Set();
+                      topics.set(topicName, subs);
+                    }
+                    subs.add(conn);
+                    subscribedTopics.add(topicName);
+                  }
+                });
+                break;
+              case 'unsubscribe':
+                (message.topics || []).forEach((topicName: string) => {
+                  const subs = topics.get(topicName);
+                  if (subs) {
+                    subs.delete(conn);
+                  }
+                });
+                break;
+              case 'publish':
+                if (message.topic) {
+                  const receivers = topics.get(message.topic);
+                  if (receivers) {
+                    message.clients = receivers.size;
+                    receivers.forEach((receiver) => send(receiver, message));
+                  }
+                }
+                break;
+              case 'ping':
+                send(conn, { type: 'pong' });
+                break;
+            }
+          }
+        } catch {
+          // ignore malformed payloads
+        }
+      });
+    });
+
+    httpServer.on('upgrade', (req, socket, head) => {
+      const url = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
+      if (url.pathname === '/_y_signaling' || url.pathname === '/signaling') {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          wss.emit('connection', ws, req);
+        });
+      }
+    });
+  }).catch(() => {});
+}
+
 export default defineConfig({
   base: './',
   define: {
@@ -16,20 +105,15 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-xlsx': ['xlsx'],
-          'vendor-jszip': ['jszip'],
-          'vendor-collab': ['yjs', 'y-webrtc'],
-          'vendor-icons': ['lucide-react'],
-          'vendor-radix': [
-            '@radix-ui/react-checkbox',
-            '@radix-ui/react-dialog',
-            '@radix-ui/react-dropdown-menu',
-            '@radix-ui/react-select',
-            '@radix-ui/react-slot',
-            '@radix-ui/react-tabs',
-            '@radix-ui/react-tooltip',
-          ],
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
+          if (id.includes('/node_modules/xlsx/')) return 'vendor-xlsx';
+          if (id.includes('/node_modules/jszip/')) return 'vendor-jszip';
+          if (/\/node_modules\/(yjs|y-webrtc|lib0|simple-peer)\//.test(id)) return 'vendor-collab';
+          if (id.includes('/node_modules/lucide-react/')) return 'vendor-icons';
+          if (id.includes('/node_modules/@radix-ui/')) return 'vendor-radix';
+          return undefined;
         },
       },
     },
@@ -118,177 +202,11 @@ export default defineConfig({
     },
     {
       name: 'yjs-signaling',
-      async configureServer(server) {
-        const { WebSocketServer, WebSocket } = await import('ws');
-        const wss = new WebSocketServer({ noServer: true });
-        const topics = new Map<string, Set<InstanceType<typeof WebSocket>>>();
-
-        const send = (conn: InstanceType<typeof WebSocket>, message: unknown) => {
-          if (conn.readyState === WebSocket.OPEN) {
-            try {
-              conn.send(JSON.stringify(message));
-            } catch {
-              conn.close();
-            }
-          }
-        };
-
-        wss.on('connection', (conn) => {
-          const subscribedTopics = new Set<string>();
-
-          conn.on('close', () => {
-            subscribedTopics.forEach((topicName) => {
-              const subs = topics.get(topicName);
-              if (subs) {
-                subs.delete(conn);
-                if (subs.size === 0) {
-                  topics.delete(topicName);
-                }
-              }
-            });
-            subscribedTopics.clear();
-          });
-
-          conn.on('message', (raw) => {
-            try {
-              const message = JSON.parse(raw.toString());
-              if (message && message.type) {
-                switch (message.type) {
-                  case 'subscribe':
-                    (message.topics || []).forEach((topicName: string) => {
-                      if (typeof topicName === 'string') {
-                        let subs = topics.get(topicName);
-                        if (!subs) {
-                          subs = new Set();
-                          topics.set(topicName, subs);
-                        }
-                        subs.add(conn);
-                        subscribedTopics.add(topicName);
-                      }
-                    });
-                    break;
-                  case 'unsubscribe':
-                    (message.topics || []).forEach((topicName: string) => {
-                      const subs = topics.get(topicName);
-                      if (subs) {
-                        subs.delete(conn);
-                      }
-                    });
-                    break;
-                  case 'publish':
-                    if (message.topic) {
-                      const receivers = topics.get(message.topic);
-                      if (receivers) {
-                        message.clients = receivers.size;
-                        receivers.forEach((receiver) => send(receiver, message));
-                      }
-                    }
-                    break;
-                  case 'ping':
-                    send(conn, { type: 'pong' });
-                    break;
-                }
-              }
-            } catch {
-              // ignore malformed payloads
-            }
-          });
-        });
-
-        server.httpServer?.on('upgrade', (req, socket, head) => {
-          const url = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
-          if (url.pathname === '/_y_signaling' || url.pathname === '/signaling') {
-            wss.handleUpgrade(req, socket, head, (ws) => {
-              wss.emit('connection', ws, req);
-            });
-          }
-        });
+      configureServer(server) {
+        attachYjsSignaling(server.httpServer);
       },
-      async configurePreviewServer(server) {
-        const { WebSocketServer, WebSocket } = await import('ws');
-        const wss = new WebSocketServer({ noServer: true });
-        const topics = new Map<string, Set<InstanceType<typeof WebSocket>>>();
-
-        const send = (conn: InstanceType<typeof WebSocket>, message: unknown) => {
-          if (conn.readyState === WebSocket.OPEN) {
-            try {
-              conn.send(JSON.stringify(message));
-            } catch {
-              conn.close();
-            }
-          }
-        };
-
-        wss.on('connection', (conn) => {
-          const subscribedTopics = new Set<string>();
-
-          conn.on('close', () => {
-            subscribedTopics.forEach((topicName) => {
-              const subs = topics.get(topicName);
-              if (subs) {
-                subs.delete(conn);
-                if (subs.size === 0) {
-                  topics.delete(topicName);
-                }
-              }
-            });
-            subscribedTopics.clear();
-          });
-
-          conn.on('message', (raw) => {
-            try {
-              const message = JSON.parse(raw.toString());
-              if (message && message.type) {
-                switch (message.type) {
-                  case 'subscribe':
-                    (message.topics || []).forEach((topicName: string) => {
-                      if (typeof topicName === 'string') {
-                        let subs = topics.get(topicName);
-                        if (!subs) {
-                          subs = new Set();
-                          topics.set(topicName, subs);
-                        }
-                        subs.add(conn);
-                        subscribedTopics.add(topicName);
-                      }
-                    });
-                    break;
-                  case 'unsubscribe':
-                    (message.topics || []).forEach((topicName: string) => {
-                      const subs = topics.get(topicName);
-                      if (subs) {
-                        subs.delete(conn);
-                      }
-                    });
-                    break;
-                  case 'publish':
-                    if (message.topic) {
-                      const receivers = topics.get(message.topic);
-                      if (receivers) {
-                        message.clients = receivers.size;
-                        receivers.forEach((receiver) => send(receiver, message));
-                      }
-                    }
-                    break;
-                  case 'ping':
-                    send(conn, { type: 'pong' });
-                    break;
-                }
-              }
-            } catch {
-              // ignore malformed payloads
-            }
-          });
-        });
-
-        server.httpServer?.on('upgrade', (req, socket, head) => {
-          const url = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
-          if (url.pathname === '/_y_signaling' || url.pathname === '/signaling') {
-            wss.handleUpgrade(req, socket, head, (ws) => {
-              wss.emit('connection', ws, req);
-            });
-          }
-        });
+      configurePreviewServer(server) {
+        attachYjsSignaling(server.httpServer);
       },
     },
   ],

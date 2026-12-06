@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   flattenObject,
   unflattenObject,
@@ -12,6 +14,7 @@ import {
   JSONLINK_I18N_MARKER,
 } from '../fsUtils.js';
 import { jsonLink } from '../plugin.js';
+import { getDashboardHtml } from '../dashboardHtml.js';
 
 describe('Vite Plugin fsUtils & Middleware', () => {
   let tempDir: string;
@@ -164,16 +167,148 @@ describe('Vite Plugin fsUtils & Middleware', () => {
 
       const after = fs.readFileSync(path.join(localesDir, 'i18n.ts'), 'utf-8');
       expect(after).toContain(JSONLINK_I18N_MARKER);
-      expect(after).toContain("'ja'");
+      expect(after).toContain('"ja"');
+    });
+
+    it('rejects invalid language codes in writeLocalesToDisk', () => {
+      const localesDir = path.join(tempDir, 'locales-invalid-lang');
+      expect(() =>
+        writeLocalesToDisk(localesDir, [{ key: 'k', en: 'v' }], ['../evil'], false, 2)
+      ).toThrow(/Invalid language code/);
+      expect(() =>
+        writeLocalesToDisk(localesDir, [{ key: 'k', en: 'v' }], ["en';alert(1)//"], false, 2)
+      ).toThrow(/Invalid language code/);
     });
   });
 
-  describe('jsonLink plugin structure', () => {
+  describe('jsonLink plugin security & middleware', () => {
+    function createMiddleware(localesRel = './locales') {
+      const plugin = jsonLink({ localesDir: localesRel });
+      (plugin as any).configResolved({ root: tempDir });
+      let handler: ((req: IncomingMessage, res: ServerResponse, next: () => void) => void) | null = null;
+      (plugin as any).configureServer({
+        middlewares: {
+          use: (fn: any) => {
+            handler = fn;
+          },
+        },
+      });
+      return handler!;
+    }
+
+    function runReq(
+      handler: (req: IncomingMessage, res: ServerResponse, next: () => void) => void,
+      opts: { method: string; url: string; headers?: Record<string, string>; body?: string }
+    ): Promise<{ statusCode: number; body: string; calledNext: boolean }> {
+      return new Promise(resolve => {
+        const req = new EventEmitter() as any;
+        req.method = opts.method;
+        req.url = opts.url;
+        req.headers = opts.headers || {};
+
+        let resBody = '';
+        let calledNext = false;
+        const res = {
+          statusCode: 200,
+          setHeader: () => {},
+          end: (chunk?: any) => {
+            if (chunk) resBody += String(chunk);
+            resolve({ statusCode: res.statusCode, body: resBody, calledNext });
+          },
+        } as any;
+
+        handler(req, res, () => {
+          calledNext = true;
+          resolve({ statusCode: res.statusCode, body: resBody, calledNext });
+        });
+
+        if (opts.body !== undefined) {
+          queueMicrotask(() => {
+            req.emit('data', opts.body);
+            req.emit('end');
+          });
+        }
+      });
+    }
+
     it('creates a Vite plugin with name vite-plugin-json-link and apply serve', () => {
       const plugin = jsonLink({ localesDir: './locales' });
       expect(plugin.name).toBe('vite-plugin-json-link');
       expect(plugin.apply).toBe('serve');
       expect(typeof plugin.configureServer).toBe('function');
+    });
+
+    it('blocks cross-origin and non-JSON POST /__jsonlink/api/locales writes', async () => {
+      const handler = createMiddleware();
+
+      const nonJson = await runReq(handler, {
+        method: 'POST',
+        url: '/__jsonlink/api/locales',
+        headers: { 'content-type': 'text/plain', host: 'localhost:5173' },
+        body: '{}',
+      });
+      expect(nonJson.statusCode).toBe(403);
+
+      const crossOrigin = await runReq(handler, {
+        method: 'POST',
+        url: '/__jsonlink/api/locales',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:5173',
+          origin: 'https://evil.example',
+        },
+        body: '{}',
+      });
+      expect(crossOrigin.statusCode).toBe(403);
+
+      const crossSite = await runReq(handler, {
+        method: 'POST',
+        url: '/__jsonlink/api/locales',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:5173',
+          'sec-fetch-site': 'cross-site',
+        },
+        body: '{}',
+      });
+      expect(crossSite.statusCode).toBe(403);
+    });
+
+    it('allows same-origin JSON POST and rejects invalid language codes with 400', async () => {
+      const handler = createMiddleware();
+
+      const badLang = await runReq(handler, {
+        method: 'POST',
+        url: '/__jsonlink/api/locales',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:5173',
+          origin: 'http://localhost:5173',
+        },
+        body: JSON.stringify({ languages: ['../pwn'], records: [] }),
+      });
+      expect(badLang.statusCode).toBe(400);
+
+      const ok = await runReq(handler, {
+        method: 'POST',
+        url: '/__jsonlink/api/locales',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:5173',
+          origin: 'http://localhost:5173',
+        },
+        body: JSON.stringify({ languages: ['en'], records: [{ key: 'app.title', en: 'Hello' }] }),
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(JSON.parse(ok.body).success).toBe(true);
+      expect(fs.existsSync(path.join(tempDir, 'locales', 'en.json'))).toBe(true);
+    });
+
+    it('sanitizes fallback dashboard HTML without Google Fonts or inline JS string handlers', () => {
+      const html = getDashboardHtml('/__jsonlink', 'locales<script>alert(1)</script>');
+      expect(html).not.toContain('fonts.googleapis.com');
+      expect(html).not.toContain('onclick="deleteLanguage(');
+      expect(html).toContain('locales&lt;script&gt;alert(1)&lt;/script&gt;');
     });
   });
 });

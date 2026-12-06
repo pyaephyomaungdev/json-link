@@ -9,7 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu';
-import { CollabPeerUser, getPeerInitials } from '@/lib/collaboration';
+import { CollabPeerUser, getPeerInitials } from '@/lib/collabMeta';
 
 export interface CollabHeaderControlProps {
   isCollabConnected: boolean;

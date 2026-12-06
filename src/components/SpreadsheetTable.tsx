@@ -61,7 +61,7 @@ import { detectZawgyiInItems, zawgyiToUnicode, unicodeToZawgyi, isZawgyi } from 
 import { isRtlLanguage } from '@/data/languages';
 import { ZawgyiConvertModal, ZawgyiCandidateRow } from './ZawgyiConvertModal';
 import { IcuBuilderModal } from './IcuBuilderModal';
-import { CollabPeerUser, getPeerInitials } from '@/lib/collaboration';
+import { CollabPeerUser, getPeerInitials } from '@/lib/collabMeta';
 import { useVirtualRows } from '@/hooks/useVirtualRows';
 
 interface SpreadsheetTableProps {
@@ -1096,11 +1096,38 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
     return () => window.removeEventListener('keydown', handleGlobalCopy);
   }, [selectedCell, editingCell, items]);
 
+  const itemByKey = React.useMemo(() => {
+    const map = new Map<string, TranslationItem>();
+    for (const item of items) {
+      map.set(item.key, item);
+    }
+    return map;
+  }, [items]);
+
+  const missingCountByLang = React.useMemo(() => {
+    const sourceLang = languages.includes('en') ? 'en' : languages[0];
+    const counts: Record<string, number> = {};
+    for (const lang of languages) {
+      counts[lang] = 0;
+    }
+    for (const item of items) {
+      const srcVal = item[sourceLang];
+      for (const lang of languages) {
+        if (isEffectivelyMissing(item[lang], srcVal)) {
+          counts[lang]++;
+        }
+      }
+    }
+    return counts;
+  }, [items, languages]);
+
   // Find currently selected cell's value for the MS Excel Formula bar
   const selectedValue = selectedCell
     ? selectedCell.field === 'key'
       ? selectedCell.key
-      : items.find(i => i.key === selectedCell.key)?.[selectedCell.field] || ''
+      : (items[selectedCell.rowIndex]?.key === selectedCell.key
+          ? items[selectedCell.rowIndex]
+          : itemByKey.get(selectedCell.key))?.[selectedCell.field] || ''
     : '';
 
   const exportItems = allItems ?? items;
@@ -1524,8 +1551,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                 const colLetter = getColumnLetter(showDescription ? idx + 2 : idx + 1);
                 const currentWidth = getLangColWidth(lang);
 
-                const sourceLang = languages.includes('en') ? 'en' : languages[0];
-                const missingCount = items.filter(i => isEffectivelyMissing(i[lang], i[sourceLang])).length;
+                const missingCount = missingCountByLang[lang] ?? 0;
 
                 return (
                   <th

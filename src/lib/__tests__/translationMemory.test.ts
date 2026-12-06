@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   calculateSimilarity,
   upsertMemoryEntry,
+  upsertMemoryEntries,
   seedMemoryFromItems,
   findExactMemoryMatch,
   findFuzzyMemoryMatches,
@@ -65,6 +66,17 @@ describe('translationMemory.ts', () => {
 
     clearTranslationMemory();
     expect(findExactMemoryMatch('Welcome', 'en', 'my')).toBeNull();
+  });
+
+  it('batches multiple entries in a single upsertMemoryEntries call', () => {
+    upsertMemoryEntries([
+      { sourceText: 'Hello', sourceLang: 'en', targetLang: 'my', targetText: 'မင်္ဂလာပါ' },
+      { sourceText: 'Hello', sourceLang: 'en', targetLang: 'ja', targetText: 'こんにちは' },
+      { sourceText: 'Bye', sourceLang: 'en', targetLang: 'my', targetText: 'တာ့တာ' },
+    ]);
+    expect(findExactMemoryMatch('Hello', 'en', 'my')).toBe('မင်္ဂလာပါ');
+    expect(findExactMemoryMatch('Hello', 'en', 'ja')).toBe('こんにちは');
+    expect(findExactMemoryMatch('Bye', 'en', 'my')).toBe('တာ့တာ');
   });
 });
 

@@ -2,6 +2,8 @@
  * OpenRouter AI Client for Localization Translations (BYOK)
  */
 
+import { formatGlossaryForPrompt } from './glossary';
+
 export interface OpenRouterModel {
   id: string;
   name: string;
@@ -272,6 +274,14 @@ export interface TranslateBatchOptions {
 }
 
 /**
+ * Returns true for non-transient API errors (auth, billing, permissions) that should not be retried item-by-item.
+ */
+export function isFatalApiError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err || '');
+  return /\b(401|402|403)\b|Invalid API key|Insufficient credits|API key cannot be empty/i.test(message);
+}
+
+/**
  * Validates OpenRouter API Key by making a lightweight request
  */
 export async function testOpenRouterKey(apiKey: string): Promise<{ valid: boolean; error?: string }> {
@@ -417,11 +427,11 @@ Strict Rules:
 3. If an input text is a brand name, URL, technical identifier, or punctuation only, preserve it appropriately.
 4. Output MUST be a valid JSON object where the keys match the exact input keys, and the values are the translated strings. Do NOT wrap output in markdown codeblocks. Do not include commentary.`;
 
-  if (glossary && Object.keys(glossary).length > 0) {
-    const glossaryEntries = Object.entries(glossary)
-      .map(([src, trg]) => `  "${src}": "${trg}"`)
-      .join('\n');
-    systemPrompt += `\n\nMandatory Terminology Glossary (You MUST translate these exact terms with these exact targets):\n{\n${glossaryEntries}\n}`;
+  if (glossary && glossary.length > 0) {
+    const glossaryBlock = formatGlossaryForPrompt(glossary);
+    if (glossaryBlock) {
+      systemPrompt += `\n${glossaryBlock}`;
+    }
   }
 
   const userPayload: Record<string, any> = {

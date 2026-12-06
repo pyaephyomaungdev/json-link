@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { useCollabSession } from '../useCollabSession';
 import * as collabLib from '@/lib/collaboration';
 
@@ -76,7 +76,7 @@ describe('useCollabSession', () => {
     expect(result.current.pendingCollabRoomId).toBeNull();
   });
 
-  it('auto-connects directly to room as public room when URL hash has room without key', () => {
+  it('auto-connects directly to room as public room when URL hash has room without key', async () => {
     window.location.hash = '#collab=8swaabm6';
 
     const { result } = renderHook(() =>
@@ -92,14 +92,16 @@ describe('useCollabSession', () => {
 
     expect(result.current.pendingCollabRoomId).toBe('8swaabm6');
     expect(result.current.isCollabConnecting).toBe(true);
-    expect(result.current.collabSession).not.toBeNull();
+    await waitFor(() => {
+      expect(result.current.collabSession).not.toBeNull();
+    });
     expect(collabLib.initCollabSession).toHaveBeenCalledWith(
       '8swaabm6',
       expect.objectContaining({ password: null, isInitiator: false })
     );
   });
 
-  it('auto-connects and enters connecting state when URL hash includes both room and key', () => {
+  it('auto-connects and enters connecting state when URL hash includes both room and key', async () => {
     window.location.hash = '#collab=8swaabm6&key=1234';
     const onActivateWorkspace = vi.fn();
 
@@ -117,15 +119,17 @@ describe('useCollabSession', () => {
 
     expect(result.current.pendingCollabRoomId).toBe('8swaabm6');
     expect(result.current.isCollabConnecting).toBe(true);
-    expect(collabLib.initCollabSession).toHaveBeenCalledWith(
-      '8swaabm6',
-      expect.objectContaining({ password: '1234', isInitiator: false })
-    );
+    await waitFor(() => {
+      expect(collabLib.initCollabSession).toHaveBeenCalledWith(
+        '8swaabm6',
+        expect.objectContaining({ password: '1234', isInitiator: false })
+      );
+    });
     // Guest should NOT prematurely activate workspace until data or peers arrive!
     expect(onActivateWorkspace).not.toHaveBeenCalled();
   });
 
-  it('allows joining with PIN via joinCollabWithPin, sets isCollabConnecting, and updates URL hash', () => {
+  it('allows joining with PIN via joinCollabWithPin, sets isCollabConnecting, and updates URL hash', async () => {
     window.location.hash = '#collab=8swaabm6';
     const onActivateWorkspace = vi.fn();
 
@@ -148,16 +152,18 @@ describe('useCollabSession', () => {
     });
 
     expect(result.current.isCollabConnecting).toBe(true);
-    expect(collabLib.initCollabSession).toHaveBeenCalledWith(
-      '8swaabm6',
-      expect.objectContaining({ password: '1234', isInitiator: false })
-    );
+    await waitFor(() => {
+      expect(collabLib.initCollabSession).toHaveBeenCalledWith(
+        '8swaabm6',
+        expect.objectContaining({ password: '1234', isInitiator: false })
+      );
+    });
     expect(window.location.hash).toBe('#collab=8swaabm6&key=1234');
     // Guest does NOT prematurely enter empty grid before sync
     expect(onActivateWorkspace).not.toHaveBeenCalled();
   });
 
-  it('allows joining public room without PIN via joinCollabWithPin(null)', () => {
+  it('allows joining public room without PIN via joinCollabWithPin(null)', async () => {
     window.location.hash = '#collab=8swaabm6';
 
     const { result } = renderHook(() =>
@@ -176,14 +182,16 @@ describe('useCollabSession', () => {
     });
 
     expect(result.current.isCollabConnecting).toBe(true);
-    expect(collabLib.initCollabSession).toHaveBeenCalledWith(
-      '8swaabm6',
-      expect.objectContaining({ password: null, isInitiator: false })
-    );
+    await waitFor(() => {
+      expect(collabLib.initCollabSession).toHaveBeenCalledWith(
+        '8swaabm6',
+        expect.objectContaining({ password: null, isInitiator: false })
+      );
+    });
     expect(window.location.hash).toBe('#collab=8swaabm6');
   });
 
-  it('activates workspace immediately when user is host (isInitiator: true)', () => {
+  it('activates workspace immediately when user is host (isInitiator: true)', async () => {
     const onActivateWorkspace = vi.fn();
     const { result } = renderHook(() =>
       useCollabSession({
@@ -197,8 +205,8 @@ describe('useCollabSession', () => {
       })
     );
 
-    act(() => {
-      result.current.startCollabSession('yfq-khjt-efn', '1234', 'Alice', true);
+    await act(async () => {
+      await result.current.startCollabSession('yfq-khjt-efn', '1234', 'Alice', true);
     });
 
     expect(onActivateWorkspace).toHaveBeenCalled();
@@ -249,7 +257,7 @@ describe('useCollabSession', () => {
     expect(result.current.collabPeers).toEqual([]);
   });
 
-  it('handles collab auth error, destroys session, resets workspace, and populates collabAuthError', () => {
+  it('handles collab auth error, destroys session, resets workspace, and populates collabAuthError', async () => {
     let capturedOnAuthError: ((msg: string) => void) | undefined;
     vi.mocked(collabLib.initCollabSession).mockImplementationOnce((roomId, opts: any) => {
       capturedOnAuthError = opts?.onAuthError;
@@ -294,7 +302,9 @@ describe('useCollabSession', () => {
       })
     );
 
-    expect(capturedOnAuthError).toBeDefined();
+    await waitFor(() => {
+      expect(capturedOnAuthError).toBeDefined();
+    });
 
     act(() => {
       capturedOnAuthError!('Incorrect room PIN or password. Please verify and try again.');

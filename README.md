@@ -319,7 +319,7 @@ npm run create:build
 All notable changes to **JSON Link** are documented here and tracked in [CHANGELOG.md](CHANGELOG.md). The project adheres to [Semantic Versioning](https://semver.org/).
 
 <details open>
-<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.0] - 2026-10-25 — XLIFF & GNU gettext, CRDT Array Diffing, ICU Plural Engine & Privacy Vault</strong> (Latest Release)</summary>
+<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.2] - 2026-12-07 — XLIFF & GNU gettext, CRDT Array Diffing, ICU Engine, Performance & Security Hardening</strong> (Latest Release)</summary>
 
 #### Added
 * **XLIFF 1.2 & 2.0 Bidirectional Support**: Complete parser and generator for `.xlf` and `.xliff` translation formats, preserving translation unit IDs, sources, targets, and developer comments for professional CAT tools.
@@ -337,7 +337,7 @@ All notable changes to **JSON Link** are documented here and tracked in [CHANGEL
 * **Initial Bundle Code-Splitting**: Converted `LandingPage` to a lazy-loaded dynamic import in `src/App.tsx`, reducing primary JavaScript bundle size from 609 kB to 577 kB.
 * **Figma-Grade Follow Camera Tracking**: Smooth follow banner, Esc exit, manual scroll break, and peer disconnect handling in live collaboration follow mode.
 * **Consolidated Toolbar Quality Tools**: Streamlined navigation header by integrating Quality Scorecard and Linter badges into the unified Tools dropdown.
-* Test suite expanded to 66 test files and 540 passing tests (100% Vitest pass rate, 0 oxlint warnings).
+* Test suite expanded to 71+ test files and 600+ passing tests (100% Vitest pass rate, 0 oxlint warnings).
 
 </details>
 

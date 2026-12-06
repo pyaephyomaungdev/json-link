@@ -1,7 +1,7 @@
 {
   "name": "json-link",
   "private": true,
-  "version": "1.2.1",
+  "version": "1.2.2",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -9,12 +9,13 @@
     "build": "tsc -b && vite build && node scripts/prerender-html.mjs",
     "typecheck": "tsc -b --noEmit",
     "lint": "oxlint",
+    "verify": "npm run lint && npm run typecheck && npm run mcp:build && npx tsc -p packages/vite-plugin/tsconfig.json --noEmit && npm run create:build && npm test",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
     "mcp:build": "tsc -p mcp/tsconfig.json",
     "mcp:start": "node mcp/dist/index.js",
-    "plugin:copy-client": "mkdir -p packages/vite-plugin/client && cp -r dist/* packages/vite-plugin/client/",
+    "plugin:copy-client": "rm -rf packages/vite-plugin/client && mkdir -p packages/vite-plugin/client && cp -r dist/* packages/vite-plugin/client/ && rm -f packages/vite-plugin/client/ads.txt packages/vite-plugin/client/_headers packages/vite-plugin/client/_redirects packages/vite-plugin/client/robots.txt packages/vite-plugin/client/sitemap.xml",
     "plugin:build": "tsc -p packages/vite-plugin/tsconfig.json && npm run plugin:copy-client",
     "plugin:test": "vitest run packages/vite-plugin",
     "create:build": "tsc -p packages/create-jsonlink/tsconfig.json"
@@ -49,10 +50,10 @@
     "@vitejs/plugin-react": "^4.3.4",
     "jsdom": "^30.0.1",
     "oxlint": "^1.83.0",
-    "playwright-core": "^1.63.0",
     "tailwindcss": "^4.0.9",
     "typescript": "~5.7.2",
     "vite": "^6.2.0",
-    "vitest": "^5.0.0"
+    "vitest": "^5.0.0",
+    "ws": "^8.18.0"
   }
 }

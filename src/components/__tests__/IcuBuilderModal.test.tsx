@@ -56,4 +56,28 @@ describe('IcuBuilderModal', () => {
     expect(onInsert).toHaveBeenCalledWith(expect.stringContaining('{count, plural,'));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('hydrates existing select expression and evaluates in Live Test Sandbox', () => {
+    render(
+      <IcuBuilderModal
+        {...defaultProps}
+        initialValue="{gender, select, male{He won} female{She won} other{They won}}"
+      />
+    );
+
+    expect(screen.getByText('Select Choices')).not.toBeNull();
+    expect(screen.getByText('He won')).not.toBeNull();
+  });
+
+  it('hydrates existing plural expression with prefix, suffix, and custom clauses', () => {
+    render(
+      <IcuBuilderModal
+        {...defaultProps}
+        initialValue="Total: {n, plural, =0{none} one{1 file} other{# files}}!"
+      />
+    );
+
+    expect(screen.getByText('Plural Cases')).not.toBeNull();
+    expect(screen.getByText('Total: none!')).not.toBeNull();
+  });
 });

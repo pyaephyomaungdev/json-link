@@ -1,16 +1,11 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { TranslationItem } from '@/types';
 import {
-  CollabSession,
   CollabPeerUser,
-  initCollabSession,
-  extractItemsFromYDoc,
-  applyLocalChangeToYDoc,
-  applyProjectNameToYDoc,
-  extractProjectNameFromYDoc,
   getNextAvailablePeerColor,
   normalizeCollabRoomId,
-} from '@/lib/collaboration';
+} from '@/lib/collabMeta';
+import type { CollabSession } from '@/lib/collaboration';
 
 export interface UseCollabSessionOptions {
   items: TranslationItem[];
@@ -49,6 +44,7 @@ export function useCollabSession({
   const prevProjectNameRef = useRef<string | undefined>(projectName);
   const isRemoteCollabUpdateRef = useRef<boolean>(false);
 
+  const collabModuleRef = useRef<typeof import('@/lib/collaboration') | null>(null);
   const collabSessionRef = useRef<CollabSession | null>(null);
   const currentRoomIdRef = useRef<string | null>(null);
   const currentPasswordRef = useRef<string | null>(null);
@@ -115,7 +111,7 @@ export function useCollabSession({
   }, []);
 
   const startCollabSession = useCallback(
-    (roomId: string, password: string | null, userName: string, isInitiator = false) => {
+    async (roomId: string, password: string | null, userName: string, isInitiator = false) => {
       const cleanRoomId = normalizeCollabRoomId(roomId);
       currentRoomIdRef.current = cleanRoomId;
 
@@ -152,6 +148,13 @@ export function useCollabSession({
       } else {
         setIsCollabConnecting(false);
       }
+
+      const collab =
+        collabModuleRef.current ?? (collabModuleRef.current = await import('@/lib/collaboration'));
+      if (currentRoomIdRef.current !== cleanRoomId) {
+        return;
+      }
+      const { initCollabSession, extractItemsFromYDoc, extractProjectNameFromYDoc } = collab;
 
       const session = initCollabSession(cleanRoomId, {
         password: password || null,
@@ -281,22 +284,13 @@ export function useCollabSession({
         }
       };
 
-      const handleDocChange = (_events: any, transaction: any) => {
+      const handleAfterTransaction = (transaction: any) => {
         if (transaction && transaction.origin === 'local') return;
+        if (transaction?.changed && transaction.changed.size === 0) return;
         syncDocToReact();
       };
 
-      session.yTranslations.observeDeep(handleDocChange);
-      session.yKeys.observe(handleDocChange);
-      session.yLanguages.observe(handleDocChange);
-      session.yMeta?.observe(handleDocChange);
-
-      const handleYDocUpdate = (_update: Uint8Array, origin: any) => {
-        if (origin !== 'local') {
-          syncDocToReact();
-        }
-      };
-      session.ydoc.on('update', handleYDocUpdate);
+      session.ydoc.on('afterTransaction', handleAfterTransaction);
 
       const handleProviderSynced = (event: any) => {
         if (event && event.synced) {
@@ -402,10 +396,10 @@ export function useCollabSession({
     }
 
     if (itemsChanged || languagesChanged) {
-      applyLocalChangeToYDoc(collabSession.ydoc, items, languages, 'local');
+      collabModuleRef.current?.applyLocalChangeToYDoc(collabSession.ydoc, items, languages, 'local');
     }
     if (projectNameChanged && projectName) {
-      applyProjectNameToYDoc(collabSession.ydoc, projectName, 'local');
+      collabModuleRef.current?.applyProjectNameToYDoc(collabSession.ydoc, projectName, 'local');
     }
   }, [items, languages, projectName, collabSession]);
 

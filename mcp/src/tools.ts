@@ -1,99 +1,5 @@
-// Rabbit Zawgyi <-> Unicode converter engine
-const zg2uniRules: [RegExp, string][] = [
-  [/ဃျ/g, 'ဃျ'],
-  [/ေျ/g, 'ျေ'],
-  [/ျြ/g, 'ြျ'],
-  [/ြွ/g, 'ွြ'],
-  [/ှြ/g, 'ြှ'],
-  [/ှွ/g, 'ွှ'],
-  [/ျွ/g, 'ွျ'],
-  [/ွျ/g, 'ျွ'],
-  [/ွြ/g, 'ြွ'],
-  [/ြှ/g, 'ှြ'],
-  [/ျှ/g, 'ှျ'],
-  [/ှျ/g, 'ျှ'],
-  [/ေ([က-အ])/g, '$1ေ'],
-  [/([က-အ])([ျ-ှ]*)([ါ-ှ]+)ေ/g, 'ေ$1$2$3'],
-  [/([က-အ])([ျ-ှ]*)ေ/g, 'ေ$1$2'],
-  [/ဉ/g, 'ဉ'],
-  [/ည/g, 'ည'],
-  [/၎င်း/g, '၎င်း'],
-  [/ဩ/g, 'ဩ'],
-  [/ဪ/g, 'ဪ'],
-  [/၌/g, '၌'],
-  [/၍/g, '၍'],
-  [/၏/g, '၏'],
-  [/([က-အ])([ျ-ှ]*)ာ/g, '$1$2ာ'],
-  [/([က-အ])([ျ-ှ]*)ါ/g, '$1$2ါ'],
-  [/([က-အ])([ျ-ှ]*)ိ/g, '$1$2ိ'],
-  [/([က-အ])([ျ-ှ]*)ီ/g, '$1$2ီ'],
-  [/([က-အ])([ျ-ှ]*)ု/g, '$1$2ု'],
-  [/([က-အ])([ျ-ှ]*)ူ/g, '$1$2ူ'],
-  [/([က-အ])([ျ-ှ]*)ေ/g, 'ေ$1$2'],
-  [/([က-အ])([ျ-ှ]*)ဲ/g, '$1$2ဲ'],
-  [/([က-အ])([ျ-ှ]*)ံ/g, '$1$2ံ'],
-  [/([က-အ])([ျ-ှ]*)့/g, '$1$2့'],
-  [/([က-အ])([ျ-ှ]*)း/g, '$1$2း'],
-  [/([က-အ])([ျ-ှ]*)်/g, '$1$2်'],
-  [/([က-အ])([ျ-ှ]*)ျ/g, '$1$2ျ'],
-  [/([က-အ])([ျ-ှ]*)ြ/g, '$1$2ြ'],
-  [/([က-အ])([ျ-ှ]*)ွ/g, '$1$2ွ'],
-  [/([က-အ])([ျ-ှ]*)ှ/g, '$1$2ှ'],
-  [/([က-အ])်([က-အ])/g, '$1်$2'],
-  [/([က-အ])်([ျ-ှ])/g, '$1်$2'],
-  [/(\u103B|\u107E|\u107F|\u1080|\u1081|\u1082|\u1083|\u1084)/g, 'ျ'],
-  [/(\u103C|\u107D|\u1085)/g, 'ြ'],
-  [/(\u103D|\u1082)/g, 'ွ'],
-  [/(\u103E|\u1083|\u1084)/g, 'ှ'],
-  [/(\u1064)/g, 'ဒ်'],
-  [/(\u106B)/g, 'ရှ'],
-  [/(\u1090)/g, 'ရ'],
-  [/(\u1071|\u1072)/g, 'ို'],
-  [/(\u1087)/g, 'န့'],
-  [/(\u1088)/g, 'ရ့'],
-  [/(\u1089)/g, 'တ့'],
-  [/(\u108A)/g, 'မှ'],
-  [/(\u108B)/g, 'ပ့'],
-  [/(\u108C)/g, 'မ့'],
-  [/(\u108D)/g, 'လ့'],
-  [/(\u108E)/g, 'ဝ့'],
-  [/(\u108F)/g, 'သ့'],
-];
-
-const uni2zgRules: [RegExp, string][] = [
-  [/ျေ/g, 'ေျ'],
-  [/ြေ/g, 'ေြ'],
-  [/ွေ/g, 'ေွ'],
-  [/ှေ/g, 'ေှ'],
-  [/ေ([က-အ])/g, 'ေ$1'],
-  [/ေ/g, 'ေ'],
-];
-
-const ZAWGYI_SPECIFIC_REGEX =
-  /[\u1060-\u1064\u106A-\u106D\u1070-\u1074\u107B-\u1085\u1087-\u1097]|\u1031[\u1000-\u1021]/;
-
-export function isZawgyi(text: string): boolean {
-  if (!text || typeof text !== 'string') return false;
-  return ZAWGYI_SPECIFIC_REGEX.test(text);
-}
-
-export function zawgyiToUnicode(text: string): string {
-  if (!text) return '';
-  let res = text;
-  for (const [re, rep] of zg2uniRules) {
-    res = res.replace(re, rep);
-  }
-  return res;
-}
-
-export function unicodeToZawgyi(text: string): string {
-  if (!text) return '';
-  let res = text;
-  for (const [re, rep] of uni2zgRules) {
-    res = res.replace(re, rep);
-  }
-  return res;
-}
+export { isZawgyi, zawgyiToUnicode, unicodeToZawgyi } from './myanmarFont.js';
+import { isZawgyi } from './myanmarFont.js';
 
 // Variable Regex Tokenizer (aligned with src/lib/translationEngine.ts)
 const VARIABLE_REGEX =
@@ -143,7 +49,8 @@ export function extractVariables(text: string): string[] {
     const idx = match.index;
     if (token.startsWith('{') && !token.startsWith('{{') && idx > 0) {
       const prevChar = text[idx - 1];
-      if (/[a-zA-Z0-9_=-]/.test(prevChar)) {
+      const prev = text.slice(Math.max(0, idx - 10), idx);
+      if (/[a-zA-Z0-9_=-]/.test(prevChar) || /(?:=\d+|other|few|many|zero|one)\s+$/i.test(prev)) {
         continue;
       }
     }
@@ -328,15 +235,27 @@ export function unflattenObject(flatObj: Record<string, string>): Record<string,
   const result: Record<string, any> = {};
   for (const [key, value] of Object.entries(flatObj)) {
     const parts = key.split('.');
+    if (parts.some(p => p === '__proto__' || p === 'constructor' || p === 'prototype')) {
+      continue;
+    }
     let current = result;
+    let conflict = false;
     for (let i = 0; i < parts.length - 1; i++) {
       const part = parts[i];
-      if (!(part in current) || typeof current[part] !== 'object') {
+      if (!(part in current) || current[part] === undefined) {
         current[part] = {};
+      } else if (typeof current[part] !== 'object' || current[part] === null || Array.isArray(current[part])) {
+        conflict = true;
+        break;
       }
       current = current[part];
     }
-    current[parts[parts.length - 1]] = value;
+    if (!conflict) {
+      const leaf = parts[parts.length - 1];
+      if (typeof current[leaf] !== 'object' || current[leaf] === null) {
+        current[leaf] = value;
+      }
+    }
   }
   return result;
 }
@@ -439,17 +358,22 @@ export function exportFormat(
           return `      <trans-unit id="${escapeXml(it.key)}">${note}\n        <source>${escapeXml(src)}</source>\n        <target>${escapeXml(trg)}</target>\n      </trans-unit>`;
         })
         .join('\n');
-      return `<?xml version="1.0" encoding="UTF-8"?>\n<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">\n  <file source-language="en" target-language="${lang}" datatype="plaintext" original="messages">\n    <body>\n${units}\n    </body>\n  </file>\n</xliff>\n`;
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">\n  <file source-language="en" target-language="${escapeXml(lang)}" datatype="plaintext" original="messages">\n    <body>\n${units}\n    </body>\n  </file>\n</xliff>\n`;
     }
 
     case 'gettext-po': {
       const escapePo = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
-      const header = `msgid ""\nmsgstr ""\n"Project-Id-Version: JSON Link Localization\\n"\n"MIME-Version: 1.0\\n"\n"Content-Type: text/plain; charset=UTF-8\\n"\n"Language: ${lang}\\n"\n\n`;
+      const header = `msgid ""\nmsgstr ""\n"Project-Id-Version: JSON Link Localization\\n"\n"MIME-Version: 1.0\\n"\n"Content-Type: text/plain; charset=UTF-8\\n"\n"Language: ${escapePo(lang)}\\n"\n\n`;
       const body = items
         .filter(it => it.key && it.key.trim())
         .map(it => {
-          const comment = it.description ? `#. ${it.description}\n` : '';
-          const keyRef = `#: ${it.key}\n`;
+          const comment = it.description
+            ? it.description
+                .split(/\r?\n/)
+                .map(line => `#. ${line}`)
+                .join('\n') + '\n'
+            : '';
+          const keyRef = `#: ${it.key.replace(/[\r\n]+/g, ' ')}\n`;
           const srcText = it['en'] || it.key;
           const trgText = it[lang] || '';
           return `${comment}${keyRef}msgid "${escapePo(srcText)}"\nmsgstr "${escapePo(trgText)}"\n`;

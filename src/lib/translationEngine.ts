@@ -386,15 +386,53 @@ export function validateVariables(
   return result;
 }
 
+function parseIcuBranches(rawBranches: string): Record<string, string> {
+  const branches: Record<string, string> = {};
+  let i = 0;
+  const len = rawBranches.length;
+
+  while (i < len) {
+    while (i < len && /\s/.test(rawBranches[i])) i++;
+    if (i >= len) break;
+
+    const keyStart = i;
+    while (i < len && !/[\s{]/.test(rawBranches[i])) i++;
+    const key = rawBranches.slice(keyStart, i).trim();
+
+    while (i < len && /\s/.test(rawBranches[i])) i++;
+    if (!key || rawBranches[i] !== '{') {
+      i++;
+      continue;
+    }
+
+    let depth = 0;
+    const bodyStart = i + 1;
+    while (i < len) {
+      if (rawBranches[i] === '{') depth++;
+      else if (rawBranches[i] === '}') {
+        depth--;
+        if (depth === 0) {
+          branches[key] = rawBranches.slice(bodyStart, i);
+          i++;
+          break;
+        }
+      }
+      i++;
+    }
+  }
+
+  return branches;
+}
+
 /**
  * Check if string contains an ICU plural expression
  */
 export function isIcuPlural(message: string): boolean {
-  return /\{[a-zA-Z0-9_-]+,\s*plural,/i.test(message);
+  return /\{[a-zA-Z0-9_-]+,\s*(?:plural|selectordinal),/i.test(message);
 }
 
 /**
- * Evaluate ICU plural rules and variable interpolation
+ * Evaluate ICU plural, selectordinal, select rules, and variable interpolation
  */
 export function evaluateIcuMessage(
   message: string,
@@ -405,8 +443,8 @@ export function evaluateIcuMessage(
   let isPlural = false;
   let pluralVarName: string | undefined;
 
-  const pluralMarker = /\{([a-zA-Z0-9_-]+),\s*plural,/i;
-  const markerMatch = pluralMarker.exec(message);
+  const icuMarker = /\{([a-zA-Z0-9_-]+),\s*(plural|selectordinal|select),/i;
+  const markerMatch = icuMarker.exec(message);
 
   let resultText = message;
 
@@ -427,42 +465,48 @@ export function evaluateIcuMessage(
     }
 
     if (endIndex !== -1) {
-      isPlural = true;
+      const kind = markerMatch[2].toLowerCase();
       pluralVarName = markerMatch[1];
       const rawBranches = message.slice(startIndex + markerMatch[0].length, endIndex);
-
-      const rawCount = params[pluralVarName] !== undefined ? Number(params[pluralVarName]) : 0;
-      const count = isNaN(rawCount) ? 0 : rawCount;
-
-      const branchRegex = /(=[0-9]+|[a-zA-Z]+)\s*\{([^}]*)\}/g;
-      const branches: Record<string, string> = {};
-      let bMatch;
-      while ((bMatch = branchRegex.exec(rawBranches)) !== null) {
-        branches[bMatch[1]] = bMatch[2];
-      }
+      const branches = parseIcuBranches(rawBranches);
 
       let selectedBranchContent = '';
-      const exactMatchKey = `=${count}`;
 
-      if (branches[exactMatchKey] !== undefined) {
-        selectedBranchContent = branches[exactMatchKey];
+      if (kind === 'select') {
+        const selectorVal = params[pluralVarName] !== undefined ? String(params[pluralVarName]) : '';
+        selectedBranchContent =
+          branches[selectorVal] !== undefined
+            ? branches[selectorVal]
+            : branches['other'] || Object.values(branches)[0] || '';
       } else {
-        let rule = 'other';
-        try {
-          const pr = new Intl.PluralRules(locale);
-          rule = pr.select(count);
-        } catch {
-          rule = count === 1 ? 'one' : 'other';
+        isPlural = true;
+        const rawCount = params[pluralVarName] !== undefined ? Number(params[pluralVarName]) : 0;
+        const count = isNaN(rawCount) ? 0 : rawCount;
+        const exactMatchKey = `=${count}`;
+
+        if (branches[exactMatchKey] !== undefined) {
+          selectedBranchContent = branches[exactMatchKey];
+        } else {
+          let rule = 'other';
+          try {
+            const pr = new Intl.PluralRules(locale, {
+              type: kind === 'selectordinal' ? 'ordinal' : 'cardinal',
+            });
+            rule = pr.select(count);
+          } catch {
+            rule = count === 1 ? 'one' : 'other';
+          }
+
+          selectedBranchContent =
+            branches[rule] !== undefined
+              ? branches[rule]
+              : branches['other'] || Object.values(branches)[0] || '';
         }
 
-        selectedBranchContent =
-          branches[rule] !== undefined
-            ? branches[rule]
-            : branches['other'] || Object.values(branches)[0] || '';
+        selectedBranchContent = selectedBranchContent.replace(/#/g, String(count));
       }
 
-      const expandedBranch = selectedBranchContent.replace(/#/g, String(count));
-      resultText = message.slice(0, startIndex) + expandedBranch + message.slice(endIndex + 1);
+      resultText = message.slice(0, startIndex) + selectedBranchContent + message.slice(endIndex + 1);
     }
   }
 

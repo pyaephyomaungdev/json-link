@@ -15,9 +15,27 @@ const DB_NAME = 'jsonlink_storage';
 const STORE_NAME = 'translation_memory';
 const DB_VERSION = 2;
 
+const TM_SYNC_LOCALSTORAGE_LIMIT = 2000;
+
 // In-memory synchronous cache for O(1) reads and zero-latency UI interactions
 let inMemoryTM: TranslationMemoryEntry[] | null = null;
+let tmIndex: Map<string, TranslationMemoryEntry> | null = null;
 let isHydrating = false;
+let cachedTmDbPromise: Promise<IDBDatabase | null> | null = null;
+
+function buildTmKey(sourceLang: string, sourceText: string): string {
+  return `${sourceLang}::${sourceText.toLowerCase()}`;
+}
+
+function getTmIndex(entries: TranslationMemoryEntry[]): Map<string, TranslationMemoryEntry> {
+  if (!tmIndex) {
+    tmIndex = new Map();
+    for (const entry of entries) {
+      tmIndex.set(buildTmKey(entry.sourceLang, entry.sourceText), entry);
+    }
+  }
+  return tmIndex;
+}
 
 /** Open or create the IndexedDB database */
 function openTmDb(): Promise<IDBDatabase | null> {
@@ -25,7 +43,11 @@ function openTmDb(): Promise<IDBDatabase | null> {
     return Promise.resolve(null);
   }
 
-  return new Promise(resolve => {
+  if (cachedTmDbPromise) {
+    return cachedTmDbPromise;
+  }
+
+  cachedTmDbPromise = new Promise(resolve => {
     try {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
 
@@ -42,15 +64,25 @@ function openTmDb(): Promise<IDBDatabase | null> {
         }
       };
 
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onclose = () => {
+          cachedTmDbPromise = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => {
         console.warn('IndexedDB open error, falling back to in-memory/localStorage');
+        cachedTmDbPromise = null;
         resolve(null);
       };
     } catch {
+      cachedTmDbPromise = null;
       resolve(null);
     }
   });
+
+  return cachedTmDbPromise;
 }
 
 /** Load all entries from IndexedDB */
@@ -213,9 +245,31 @@ export function loadTranslationMemory(): TranslationMemoryEntry[] {
   return inMemoryTM;
 }
 
+/** Persist only changed entries to IndexedDB incrementally (avoids store.clear()) */
+export async function persistEntriesToIndexedDb(changedEntries: TranslationMemoryEntry[]): Promise<boolean> {
+  if (changedEntries.length === 0) return true;
+  const db = await openTmDb();
+  if (!db) return false;
+
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const entry of changedEntries) {
+        store.put(entry);
+      }
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
 /** Save translation memory to cache, IndexedDB, and localStorage */
 export function saveTranslationMemory(entries: TranslationMemoryEntry[]): void {
   inMemoryTM = entries;
+  tmIndex = null;
 
   if (typeof window === 'undefined') return;
 
@@ -223,12 +277,14 @@ export function saveTranslationMemory(entries: TranslationMemoryEntry[]): void {
   persistToIndexedDb(entries).catch(() => {});
 
   // 2. Synchronous mirror to localStorage if within safe quota limits
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(TM_STORAGE_KEY, JSON.stringify(entries));
+  if (entries.length <= TM_SYNC_LOCALSTORAGE_LIMIT) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(TM_STORAGE_KEY, JSON.stringify(entries));
+      }
+    } catch {
+      // If quota exceeded or disabled in private mode, safely ignore since IndexedDB handles persistence
     }
-  } catch {
-    // If quota exceeded or disabled in private mode, safely ignore since IndexedDB handles persistence
   }
 }
 
@@ -241,6 +297,63 @@ function generateTmId(): string {
   return `tm_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+/** Record or update a batch of translation entries in O(K) */
+export function upsertMemoryEntries(
+  updates: Array<{ sourceText: string; sourceLang: string; targetLang: string; targetText: string }>
+): void {
+  if (updates.length === 0) return;
+
+  const memory = [...loadTranslationMemory()];
+  const index = getTmIndex(memory);
+  const now = new Date().toISOString();
+  const changedEntries = new Set<TranslationMemoryEntry>();
+
+  for (const u of updates) {
+    const cleanSource = u.sourceText.trim();
+    const cleanTarget = u.targetText.trim();
+    if (!cleanSource || !cleanTarget || u.sourceLang === u.targetLang) continue;
+
+    const mapKey = buildTmKey(u.sourceLang, cleanSource);
+    const existing = index.get(mapKey);
+    if (existing) {
+      existing.translations = { ...existing.translations, [u.targetLang]: cleanTarget };
+      existing.usageCount = (existing.usageCount || 1) + 1;
+      existing.updatedAt = now;
+      changedEntries.add(existing);
+    } else {
+      const created: TranslationMemoryEntry = {
+        id: generateTmId(),
+        sourceText: cleanSource,
+        sourceLang: u.sourceLang,
+        translations: { [u.targetLang]: cleanTarget },
+        usageCount: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      memory.push(created);
+      index.set(mapKey, created);
+      changedEntries.add(created);
+    }
+  }
+
+  if (changedEntries.size === 0) return;
+
+  inMemoryTM = memory;
+  if (typeof window === 'undefined') return;
+
+  persistEntriesToIndexedDb(Array.from(changedEntries)).catch(() => {});
+
+  if (memory.length <= TM_SYNC_LOCALSTORAGE_LIMIT) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(TM_STORAGE_KEY, JSON.stringify(memory));
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }
+}
+
 /** Record or update a single translation entry in memory */
 export function upsertMemoryEntry(
   sourceText: string,
@@ -248,34 +361,7 @@ export function upsertMemoryEntry(
   targetLang: string,
   targetText: string
 ): void {
-  const cleanSource = sourceText.trim();
-  const cleanTarget = targetText.trim();
-  if (!cleanSource || !cleanTarget || sourceLang === targetLang) return;
-
-  const memory = [...loadTranslationMemory()];
-  const existing = memory.find(
-    e => e.sourceLang === sourceLang && e.sourceText.toLowerCase() === cleanSource.toLowerCase()
-  );
-
-  const now = new Date().toISOString();
-
-  if (existing) {
-    existing.translations = { ...existing.translations, [targetLang]: cleanTarget };
-    existing.usageCount = (existing.usageCount || 1) + 1;
-    existing.updatedAt = now;
-  } else {
-    memory.push({
-      id: generateTmId(),
-      sourceText: cleanSource,
-      sourceLang,
-      translations: { [targetLang]: cleanTarget },
-      usageCount: 1,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
-
-  saveTranslationMemory(memory);
+  upsertMemoryEntries([{ sourceText, sourceLang, targetLang, targetText }]);
 }
 
 /** Bulk seed memory from current project items */
@@ -402,6 +488,7 @@ export function findFuzzyMemoryMatches(
 /** Clear all translation memory across memory, IndexedDB, and localStorage */
 export function clearTranslationMemory(): void {
   inMemoryTM = [];
+  tmIndex = null;
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.removeItem(TM_STORAGE_KEY);

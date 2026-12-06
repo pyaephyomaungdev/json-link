@@ -40,7 +40,7 @@ interface AboutPageProps {
   onOpenLegal?: (tab: 'privacy' | 'terms' | 'cookies') => void;
 }
 
-const APP_VERSION = 'v1.2.1';
+const APP_VERSION = 'v1.2.2';
 const GITHUB_URL = 'https://github.com/pyaephyomaungdev/json-link';
 const LIVE_URL = 'https://json-link.pages.dev';
 
@@ -64,7 +64,7 @@ const highlights = [
     badgeText: 'Formats',
     title: '11+ Formats & Vite Starter',
     description:
-      'Two-way roundtrip for nested & flat JSON, Flutter ARB (with @key metadata and single-file download), Excel, CSV, YAML, Android strings.xml, iOS .strings, TypeScript d.ts, and portable .jsonlink projects. Plus one-click export for React + Vite i18n starters.',
+      'Two-way roundtrip for nested & flat JSON, Flutter ARB (with @key metadata), XLIFF 1.2/2.0 (.xlf/.xliff), GNU gettext (.po/.pot), Excel, CSV, YAML, Android strings.xml, iOS .strings, TypeScript d.ts, and portable .jsonlink projects — plus 1-click React + Vite i18n starters.',
   },
   {
     icon: <Sparkles className="size-4 text-primary" />,
@@ -85,14 +85,21 @@ const highlights = [
     badgeText: 'Quality',
     title: 'QA Linter & Scorecard',
     description:
-      'Automated scans for whitespace, variable mismatches, length expansion, and duplicates — with health scorecard and one-click auto-fixes.',
+      'Automated scans for whitespace, missing or optional extra-placeholder mismatches, RFC 6901 pre-import key collisions, nested export conflicts, length expansion, and duplicates — with health scorecard and 1-click auto-fixes.',
+  },
+  {
+    icon: <Globe className="size-4 text-sky-500" />,
+    badgeText: 'Live Collab',
+    title: 'WebRTC P2P Collaboration',
+    description:
+      'Co-edit live over Yjs CRDT DataChannels with multiplayer cursors, Follow Mode viewport sync, and optional AES-GCM 256 room PINs — zero central database.',
   },
   {
     icon: <ShieldCheck className="size-4 text-teal-500" />,
     badgeText: 'Security',
     title: '100% Client-Side & Zero-Cost Share',
     description:
-      'No account, no server, no cloud storage. Share projects instantly via compressed URL hash (#share=...) or portable .jsonlink handoff files.',
+      'No account, no server, no cloud storage. API keys and PATs stay protected in a device-local non-extractable IndexedDB CryptoKey Vault (v2), and projects share via encrypted URL hash or .jsonlink files.',
   },
   {
     icon: <GitPullRequest className="size-4 text-emerald-500" />,

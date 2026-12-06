@@ -52,6 +52,8 @@ import {
   parseIosStrings,
   parseYamlFile,
   parseArbFile,
+  parseXliffFile,
+  parsePoFile,
   mergeTranslations,
   applyLanguageHint,
   translationItemsToLangMap,
@@ -61,6 +63,8 @@ import {
   generateAndroidXml,
   generateIosStrings,
   generateArbData,
+  generateXliff,
+  generatePo,
   objectToYaml,
 } from '@/lib/exporter';
 
@@ -139,7 +143,7 @@ export function GitHubSyncModal({
 
   // Push / PR state
   const [targetFolder, setTargetFolder] = useState<string>('locales/');
-  const [targetFormat, setTargetFormat] = useState<'json-nested' | 'json-flat' | 'arb' | 'yaml' | 'xml' | 'strings'>('json-nested');
+  const [targetFormat, setTargetFormat] = useState<'json-nested' | 'json-flat' | 'arb' | 'yaml' | 'xml' | 'strings' | 'xliff' | 'po'>('json-nested');
   const [newBranchName, setNewBranchName] = useState<string>('');
   const [prTitle, setPrTitle] = useState<string>('i18n: update translations via JSON Link');
   const [prBody, setPrBody] = useState<string>('');
@@ -353,6 +357,10 @@ export function GitHubSyncModal({
           langData = applyLanguageHint(parseAndroidXml(rawContent, file.path), file.suggestedLanguage);
         } else if (ext === '.strings') {
           langData = applyLanguageHint(parseIosStrings(rawContent, file.path), file.suggestedLanguage);
+        } else if (ext === '.xlf' || ext === '.xliff') {
+          langData = applyLanguageHint(parseXliffFile(rawContent, file.path), file.suggestedLanguage);
+        } else if (ext === '.po' || ext === '.pot') {
+          langData = applyLanguageHint(parsePoFile(rawContent, file.path), file.suggestedLanguage);
         } else {
           langData = parseJsonFile(rawContent, file.path);
         }
@@ -410,8 +418,12 @@ export function GitHubSyncModal({
       if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'yaml';
       if (lower.endsWith('.xml')) return 'xml';
       if (lower.endsWith('.strings')) return 'strings';
+      if (lower.endsWith('.xlf') || lower.endsWith('.xliff')) return 'xliff';
+      if (lower.endsWith('.po') || lower.endsWith('.pot')) return 'po';
       return targetFormat === 'json-flat' ? 'json-flat' : 'json-nested';
     };
+
+    const sourceLang = languages.includes('en') ? 'en' : languages[0] || 'en';
 
     for (const lang of languages) {
       const existingPath = pulledPathByLang[lang];
@@ -441,6 +453,12 @@ export function GitHubSyncModal({
       } else if (format === 'strings') {
         fileName = `${lang}.strings`;
         content = generateIosStrings(items, lang);
+      } else if (format === 'xliff') {
+        fileName = `messages_${lang}.xlf`;
+        content = generateXliff(items, lang, sourceLang);
+      } else if (format === 'po') {
+        fileName = `${lang}.po`;
+        content = generatePo(items, lang, sourceLang);
       }
 
       const filePath = existingPath || `${cleanFolder}${fileName}`;
@@ -895,6 +913,8 @@ export function GitHubSyncModal({
                     <option value="yaml">YAML (en.yaml)</option>
                     <option value="xml">Android XML (strings_en.xml)</option>
                     <option value="strings">iOS Strings (en.strings)</option>
+                    <option value="xliff">XLIFF 1.2 (messages_en.xlf)</option>
+                    <option value="po">GNU gettext PO (en.po)</option>
                   </select>
                 </div>
               </div>

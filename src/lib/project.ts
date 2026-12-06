@@ -197,13 +197,20 @@ const DRAFT_STORE = 'project_draft';
 const RECENT_STORE = 'recent_projects';
 const DB_VERSION = 2;
 const MAX_RECENT_PROJECTS = 25;
+const SYNC_LOCALSTORAGE_ROW_LIMIT = 2000;
+
+let cachedProjectDbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openProjectDb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
     return Promise.resolve(null);
   }
 
-  return new Promise(resolve => {
+  if (cachedProjectDbPromise) {
+    return cachedProjectDbPromise;
+  }
+
+  cachedProjectDbPromise = new Promise(resolve => {
     try {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
 
@@ -220,15 +227,25 @@ function openProjectDb(): Promise<IDBDatabase | null> {
         }
       };
 
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onclose = () => {
+          cachedProjectDbPromise = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => {
         console.warn('IndexedDB open error in project.ts, falling back to localStorage');
+        cachedProjectDbPromise = null;
         resolve(null);
       };
     } catch {
+      cachedProjectDbPromise = null;
       resolve(null);
     }
   });
+
+  return cachedProjectDbPromise;
 }
 
 /**
@@ -314,12 +331,20 @@ export function saveLocalDraft(
     items,
   };
 
-  try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(project));
-  } catch (e) {
-    console.warn('Failed to save draft to localStorage (quota exceeded?), saving to IndexedDB only', e);
+  if (items.length <= SYNC_LOCALSTORAGE_ROW_LIMIT) {
     try {
-      // Drop the stale blob so reload cannot prefer an older localStorage copy
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(project));
+    } catch (e) {
+      console.warn('Failed to save draft to localStorage (quota exceeded?), saving to IndexedDB only', e);
+      try {
+        // Drop the stale blob so reload cannot prefer an older localStorage copy
+        localStorage.removeItem(LOCAL_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+  } else {
+    try {
       localStorage.removeItem(LOCAL_STORAGE_KEY);
     } catch {
       // ignore

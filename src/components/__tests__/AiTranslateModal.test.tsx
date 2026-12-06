@@ -102,4 +102,33 @@ describe('AiTranslateModal', () => {
     expect(screen.getByText(/Translating 1 selected keys into/i)).not.toBeNull();
     expect(screen.getByText(/1 keys selected/i)).not.toBeNull();
   });
+
+  it('forwards description and glossary, and surfaces fatal API errors without closing modal', async () => {
+    localStorage.setItem(
+      'jsonlink_ai_glossary',
+      JSON.stringify([{ id: 'g1', term: 'JSON Link', target: 'JSON Link', doNotTranslate: true }])
+    );
+    const translateMock = vi.mocked(openrouterLib.translateBatchWithOpenRouter);
+    translateMock.mockRejectedValueOnce(new Error('401 Unauthorized: Invalid API key'));
+
+    render(
+      <AiTranslateModal
+        {...defaultProps}
+        items={[{ key: 'auth.login', en: 'Sign In', my: '', description: 'Login CTA' }]}
+      />
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('sk-or-v1-...'), {
+      target: { value: 'sk-or-v1-badkey' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Translate 1 Key/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/401 Unauthorized/i)).not.toBeNull();
+    });
+    expect(translateMock).toHaveBeenCalledTimes(1);
+    expect(translateMock.mock.calls[0][0].items[0].description).toBe('Login CTA');
+    expect(translateMock.mock.calls[0][0].glossary).toHaveLength(1);
+    expect(defaultProps.onClose).not.toHaveBeenCalled();
+  });
 });

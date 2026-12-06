@@ -35,8 +35,9 @@ export function DuplicateFinderModal({
   const [search, setSearch] = useState('');
 
   const duplicates = useMemo(() => {
+    if (!isOpen) return [];
     return findDuplicateValues(items, selectedLang, caseSensitive);
-  }, [items, selectedLang, caseSensitive]);
+  }, [isOpen, items, selectedLang, caseSensitive]);
 
   const filteredDuplicates = useMemo(() => {
     const q = search.trim().toLowerCase();
