@@ -19,12 +19,12 @@ describe('LandingPage', () => {
     onToggleTheme: vi.fn(),
   };
 
-  it('renders the pain-first headline, locked placeholders, and primary actions', () => {
+  it('renders the pain-first headline and primary actions', () => {
     render(<LandingPage {...baseProps} />);
 
     expect(screen.getByRole('heading', { level: 1, name: /Translate your app without breaking it/i })).not.toBeNull();
-    expect(screen.getByText(/Placeholders stay locked/i)).not.toBeNull();
-    expect(screen.getAllByText('%1$s').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/%1\$s/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/Placeholders stay locked/i)).toBeNull();
     expect(screen.queryByAltText(/Product Hunt/i)).toBeNull();
     expect(screen.getByRole('link', { name: 'Product Hunt' }).getAttribute('href')).toContain('producthunt.com');
     expect(screen.getByRole('button', { name: /Try with sample data/i })).not.toBeNull();

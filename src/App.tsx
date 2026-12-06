@@ -2248,14 +2248,19 @@ export function App() {
 
           {items.length === 0 && !isWorkspaceActive && (
             <Button
+              asChild
               variant="outline"
               size="sm"
-              onClick={openDocs}
               className="h-7 px-2 sm:px-2.5 text-xs gap-1.5 cursor-pointer border-border hover:bg-accent/80 hover:border-primary/40 text-foreground transition-all shadow-2xs shrink-0"
-              title="User Guide & Documentation"
             >
-              <BookOpen className="size-3.5" />
-              <span className="hidden md:inline font-medium">Docs</span>
+              <a
+                href={`${getDevBase()}/docs`}
+                onClick={(e) => onSameTabLinkClick(e, openDocs)}
+                title="User Guide & Documentation"
+              >
+                <BookOpen className="size-3.5" />
+                <span className="hidden md:inline font-medium">Docs</span>
+              </a>
             </Button>
           )}
 
@@ -2301,25 +2306,6 @@ export function App() {
             <Keyboard className="size-3.5" />
             <span className="hidden xl:inline font-medium">Shortcuts</span>
           </Button>
-
-          {/* Docs link: Only shown on landing page, hidden in spreadsheet view */}
-          {items.length === 0 && !isWorkspaceActive && (
-            <Button
-              asChild
-              variant="ghost"
-              size="sm"
-              className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0"
-            >
-              <a
-                href={`${getDevBase()}/docs`}
-                onClick={(e) => onSameTabLinkClick(e, openDocs)}
-                title="User Guide & Documentation"
-              >
-                <BookOpen className="size-3.5" />
-                <span className="hidden md:inline font-medium">Docs</span>
-              </a>
-            </Button>
-          )}
 
           <Button
             variant="ghost"

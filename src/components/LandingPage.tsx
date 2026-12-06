@@ -260,24 +260,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {HOME_ROUTE.lede}
             </p>
 
-            <div className="mt-5 w-full max-w-xl rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-left shadow-2xs">
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <Lock className="size-4 text-primary shrink-0" />
-                Placeholders stay locked
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center rounded-md border border-primary/30 bg-background px-1.5 py-0.5 font-mono text-xs font-semibold text-primary">
-                  {'{count}'}
-                </span>
-                <span className="inline-flex items-center rounded-md border border-primary/30 bg-background px-1.5 py-0.5 font-mono text-xs font-semibold text-primary">
-                  %1$s
-                </span>
-                <span className="text-xs text-muted-foreground leading-relaxed">
-                  Shown as chips in the grid. The linter flags any translation, including AI, that drops one.
-                </span>
-              </div>
-            </div>
-
             <div className="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3 w-full sm:w-auto">
               <Button
                 size="lg"
