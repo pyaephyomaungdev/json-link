@@ -62,7 +62,7 @@ export function extractPlaceholders(text: string): string[] {
 
   // 2. General placeholders: {{mustache}}, {icu}, {amount, number, currency}, %s, %1$s, %(user)s, $1
   const variableRegex =
-    /(?:\{\{[a-zA-Z0-9_.-]+\}\}|\{[a-zA-Z0-9_.-]+(?:,\s*(?:number|date|time)(?:,\s*[^}]+)?)?\}|%[0-9]*\$?[a-zA-Z]|%\([a-zA-Z0-9_.-]+\)[a-zA-Z]|\$[0-9]+)/g;
+    /(?:\{\{[a-zA-Z0-9_.-]+\}\}|\{[a-zA-Z0-9_.-]+(?:,\s*(?:number|date|time)(?:,[^{}]+)?)?\}|%[0-9]*\$?[a-zA-Z]|%\([a-zA-Z0-9_.-]+\)[a-zA-Z]|\$[0-9]+)/g;
   let match: RegExpExecArray | null;
   while ((match = variableRegex.exec(text)) !== null) {
     const token = match[0];

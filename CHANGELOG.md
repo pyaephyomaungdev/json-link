@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.1] - 2026-12-06
+
+### Security
+- **Polynomial ReDoS Remediation (CWE-1333 / Code Scanning #16)**: Eliminated overlapping `\s*[^}]+` backtracking in the formatted ICU placeholder regex (`(?:,[^{}]+)?`) across `@jsonlink/vite-plugin` (`packages/vite-plugin/src/lint.ts`), `@jsonlink/mcp` (`mcp/src/tools.ts`), and the core AST engine (`src/lib/translationEngine.ts`), preventing quadratic backtracking on unclosed ICU strings and adding linear-time regression tests.
+
+---
+
 ## [1.2.0] - 2026-12-06
 
 ### Added

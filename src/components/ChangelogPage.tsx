@@ -113,7 +113,7 @@ export function ChangelogPage({
 
   const latestReleasedVersion = useMemo(() => {
     const released = releases.find(r => !r.isUnreleased);
-    return released ? `v${released.version}` : 'v1.2.0';
+    return released ? `v${released.version}` : 'v1.2.1';
   }, [releases]);
 
   const availableCategories = useMemo(() => {
