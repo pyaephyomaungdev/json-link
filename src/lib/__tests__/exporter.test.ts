@@ -410,6 +410,36 @@ describe('exporter.ts', () => {
       expect(content).toContain('Language: my');
       expect(content).toContain('auth.login.title');
     });
+
+    it('neutralizes CSV formula triggers and sanitizes XLIFF/PO headers and multi-line comments', async () => {
+      let csvBlob: Blob | null = null;
+      vi.stubGlobal('URL', {
+        createObjectURL: vi.fn((blob: Blob) => {
+          csvBlob = blob;
+          return 'blob:mock-url';
+        }),
+        revokeObjectURL: vi.fn(),
+      });
+
+      exportToCsv(
+        [{ key: 'formula', en: '=SUM(A1)', my: '+cmd' }],
+        ['en', 'my'],
+        'safe.csv'
+      );
+      const csvText = await csvBlob!.text();
+      expect(csvText).toContain('"\'=SUM(A1)"');
+      expect(csvText).toContain('"\'+cmd"');
+
+      const xliff = generateXliff([{ key: 'k', en: 'Hi', my: 'မင်္ဂလာ' }], 'my"x', 'en');
+      expect(xliff).toContain('target-language="my&quot;x"');
+
+      const po = generatePo(
+        [{ key: 'k', en: 'Hi', my: 'မင်္ဂလာ', description: 'Line A\nLine B' }],
+        'my',
+        'en'
+      );
+      expect(po).toContain('#. Line A\n#. Line B\n');
+    });
   });
 });
 

@@ -3,6 +3,7 @@
 import * as readline from 'readline';
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 import {
   isZawgyi,
   zawgyiToUnicode,
@@ -33,12 +34,107 @@ interface JsonRpcResponse {
 
 const ALLOWED_FILE_EXTENSIONS = ['.json', '.jsonlink', '.arb', '.xml', '.strings', '.yaml', '.yml', '.csv', '.xlf', '.xliff', '.po', '.pot'];
 
-function isSafeFilePath(filePath: string): boolean {
-  const p = path.resolve(filePath);
-  const base = path.basename(p);
-  if (base.startsWith('.')) return false;
-  const ext = path.extname(p).toLowerCase();
+export function isSafeFilePath(filePath: string, workspaceRoot?: string): boolean {
+  if (!filePath || typeof filePath !== 'string' || filePath.includes('\0')) return false;
+
+  let root: string;
+  try {
+    root = fs.realpathSync(workspaceRoot || process.env.JSONLINK_WORKSPACE || process.cwd());
+  } catch {
+    return false;
+  }
+
+  const target = path.resolve(root, filePath);
+  let canonicalTarget = target;
+  if (fs.existsSync(target)) {
+    try {
+      canonicalTarget = fs.realpathSync(target);
+    } catch {
+      return false;
+    }
+  } else {
+    const parentDir = path.dirname(target);
+    if (fs.existsSync(parentDir)) {
+      try {
+        canonicalTarget = path.join(fs.realpathSync(parentDir), path.basename(target));
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  const rel = path.relative(root, canonicalTarget);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return false;
+  }
+
+  const segments = rel.split(path.sep).filter(Boolean);
+  if (segments.some(seg => seg.startsWith('.'))) {
+    return false;
+  }
+
+  const ext = path.extname(canonicalTarget).toLowerCase();
   return ALLOWED_FILE_EXTENSIONS.includes(ext);
+}
+
+function unescapeQuotedString(s: string): string {
+  return s.replace(/\\([\\"nt])/g, (_, ch: string) => {
+    if (ch === 'n') return '\n';
+    if (ch === 't') return '\t';
+    return ch;
+  });
+}
+
+function extractTagContent(xml: string, tagName: string): string | null {
+  const lower = xml.toLowerCase();
+  const openPrefix = `<${tagName.toLowerCase()}`;
+  const closeTag = `</${tagName.toLowerCase()}>`;
+  const start = lower.indexOf(openPrefix);
+  if (start === -1) return null;
+  const openEnd = xml.indexOf('>', start);
+  if (openEnd === -1) return null;
+  const end = lower.indexOf(closeTag, openEnd + 1);
+  if (end === -1) return null;
+  return xml.slice(openEnd + 1, end);
+}
+
+function scanXmlUnits(
+  xml: string,
+  tagName: 'string' | 'trans-unit' | 'unit',
+  attrName: 'name' | 'id'
+): Array<{ key: string; body: string }> {
+  const results: Array<{ key: string; body: string }> = [];
+  const lower = xml.toLowerCase();
+  const openPrefix = `<${tagName}`;
+  const closeTag = `</${tagName}>`;
+  const attrRegex = new RegExp(`\\b${attrName}=(["'])([^"']+)\\1`, 'i');
+  let cursor = 0;
+
+  while (cursor < xml.length) {
+    const start = lower.indexOf(openPrefix, cursor);
+    if (start === -1) break;
+    const nextChar = lower[start + openPrefix.length];
+    if (nextChar && !/[\s>]/.test(nextChar)) {
+      cursor = start + openPrefix.length;
+      continue;
+    }
+    const openEnd = xml.indexOf('>', start);
+    if (openEnd === -1) break;
+    const end = lower.indexOf(closeTag, openEnd + 1);
+    if (end === -1) break;
+
+    const openTag = xml.slice(start, openEnd + 1);
+    const attrMatch = openTag.match(attrRegex);
+    if (attrMatch) {
+      results.push({
+        key: attrMatch[2].trim(),
+        body: xml.slice(openEnd + 1, end),
+      });
+    }
+    cursor = end + closeTag.length;
+  }
+
+  return results;
 }
 
 const TOOLS_MANIFEST = [
@@ -153,7 +249,7 @@ const TOOLS_MANIFEST = [
   },
 ];
 
-function handleToolCall(name: string, args: any): any {
+export function handleToolCall(name: string, args: any): any {
   switch (name) {
     case 'convert_zawgyi': {
       const text = args.text || '';
@@ -253,11 +349,13 @@ function handleToolCall(name: string, args: any): any {
 
     case 'read_translations': {
       let raw = args.content || '';
+      const fileExt = args.filePath ? path.extname(args.filePath).toLowerCase() : '';
       if (args.filePath) {
         if (!isSafeFilePath(args.filePath)) {
-          return { error: `Access denied: only translation files (${ALLOWED_FILE_EXTENSIONS.join(', ')}) can be accessed.` };
+          return { error: `Access denied: only translation files (${ALLOWED_FILE_EXTENSIONS.join(', ')}) inside the workspace can be accessed.` };
         }
-        const p = path.resolve(args.filePath);
+        const root = fs.realpathSync(process.env.JSONLINK_WORKSPACE || process.cwd());
+        const p = path.resolve(root, args.filePath);
         if (fs.existsSync(p)) {
           raw = fs.readFileSync(p, 'utf8');
         } else {
@@ -265,14 +363,66 @@ function handleToolCall(name: string, args: any): any {
         }
       }
 
+      const tryParseJsonFormat = () => {
+        const parsed = JSON.parse(raw);
+        if (parsed.format === 'jsonlink') {
+          return {
+            type: 'jsonlink-project',
+            name: parsed.name,
+            languages: parsed.languages,
+            totalKeys: parsed.items.length,
+            items: parsed.items,
+          };
+        } else if (parsed['@@locale'] || Object.keys(parsed).some(k => k.startsWith('@'))) {
+          const lang = parsed['@@locale'] || 'en';
+          const descriptions: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (k.startsWith('@') && !k.startsWith('@@') && typeof v === 'object' && v !== null) {
+              if ((v as any).description) descriptions[k.slice(1)] = (v as any).description;
+            }
+          }
+          const items: TranslationItem[] = [];
+          for (const [k, v] of Object.entries(parsed)) {
+            if (!k.startsWith('@')) {
+              const it: TranslationItem = { key: k, [lang]: String(v ?? '') };
+              if (descriptions[k]) it.description = descriptions[k];
+              items.push(it);
+            }
+          }
+          return {
+            type: 'flutter-arb',
+            locale: lang,
+            totalKeys: items.length,
+            items,
+          };
+        } else {
+          return {
+            type: 'json-object',
+            keysCount: Object.keys(parsed).length,
+            data: parsed,
+          };
+        }
+      };
+
+      const trimmedRaw = raw.trimStart();
+      if (
+        fileExt === '.json' ||
+        fileExt === '.jsonlink' ||
+        fileExt === '.arb' ||
+        trimmedRaw.startsWith('{') ||
+        trimmedRaw.startsWith('[')
+      ) {
+        try {
+          return tryParseJsonFormat();
+        } catch {
+          // Fall through to non-JSON format detection if content is not valid JSON
+        }
+      }
+
       // 1. Android strings.xml
       if (raw.includes('<resources') || raw.includes('<string name=')) {
-        const regex = /<string\s+[^>]*?name="([^"]+)"[^>]*>([\s\S]*?)<\/string>/gi;
-        const items: Array<{ key: string; value: string }> = [];
-        let match;
-        while ((match = regex.exec(raw)) !== null) {
-          items.push({ key: match[1].trim(), value: match[2].trim() });
-        }
+        const units = scanXmlUnits(raw, 'string', 'name');
+        const items = units.map(u => ({ key: u.key, value: u.body.trim() }));
         return {
           type: 'android-xml',
           totalKeys: items.length,
@@ -286,7 +436,10 @@ function handleToolCall(name: string, args: any): any {
         const items: Array<{ key: string; value: string }> = [];
         let match;
         while ((match = regex.exec(raw)) !== null) {
-          items.push({ key: match[1], value: match[2] });
+          items.push({
+            key: unescapeQuotedString(match[1]),
+            value: unescapeQuotedString(match[2]),
+          });
         }
         return {
           type: 'ios-strings',
@@ -297,28 +450,14 @@ function handleToolCall(name: string, args: any): any {
 
       // 3. XLIFF (.xlf, .xliff)
       if (raw.includes('<xliff') || raw.includes('<unit id=') || raw.includes('<trans-unit')) {
-        const transUnitRegex = /<trans-unit\s+[^>]*?id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/trans-unit>/gi;
-        const items: Array<{ key: string; value: string }> = [];
-        let match;
-        while ((match = transUnitRegex.exec(raw)) !== null) {
-          const key = match[1].trim();
-          const unitBody = match[2];
-          const targetMatch = unitBody.match(/<target[^>]*>([\s\S]*?)<\/target>/i);
-          const sourceMatch = unitBody.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
-          const val = targetMatch ? targetMatch[1] : sourceMatch ? sourceMatch[1] : '';
-          items.push({ key, value: val.trim() });
-        }
-        if (items.length === 0) {
-          const unit2Regex = /<unit\s+[^>]*?id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/unit>/gi;
-          while ((match = unit2Regex.exec(raw)) !== null) {
-            const key = match[1].trim();
-            const unitBody = match[2];
-            const targetMatch = unitBody.match(/<target[^>]*>([\s\S]*?)<\/target>/i);
-            const sourceMatch = unitBody.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
-            const val = targetMatch ? targetMatch[1] : sourceMatch ? sourceMatch[1] : '';
-            items.push({ key, value: val.trim() });
-          }
-        }
+        const transUnits = scanXmlUnits(raw, 'trans-unit', 'id');
+        const units = transUnits.length > 0 ? transUnits : scanXmlUnits(raw, 'unit', 'id');
+        const items = units.map(u => {
+          const targetVal = extractTagContent(u.body, 'target');
+          const sourceVal = extractTagContent(u.body, 'source');
+          const val = targetVal !== null ? targetVal : sourceVal !== null ? sourceVal : '';
+          return { key: u.key, value: val.trim() };
+        });
         return {
           type: 'xliff',
           totalKeys: items.length,
@@ -361,7 +500,7 @@ function handleToolCall(name: string, args: any): any {
             mode = 'msgid';
             const m = trimmed.match(/^msgid\s+"(.*)"$/);
             if (m) {
-              const rawMsgid = m[1].replace(/\\"/g, '"').replace(/\\n/g, '\n');
+              const rawMsgid = unescapeQuotedString(m[1]);
               isKeyFromRef = Boolean(pendingKeyRef);
               currentKey = pendingKeyRef || rawMsgid;
               pendingKeyRef = '';
@@ -370,10 +509,10 @@ function handleToolCall(name: string, args: any): any {
             mode = 'msgstr';
             const m = trimmed.match(/^msgstr\s+"(.*)"$/);
             if (m) {
-              currentVal = m[1].replace(/\\"/g, '"').replace(/\\n/g, '\n');
+              currentVal = unescapeQuotedString(m[1]);
             }
           } else if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-            const valStr = trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\n/g, '\n');
+            const valStr = unescapeQuotedString(trimmed.slice(1, -1));
             if (mode === 'msgid') {
               if (!isKeyFromRef) currentKey += valStr;
             } else if (mode === 'msgstr') {
@@ -390,46 +529,9 @@ function handleToolCall(name: string, args: any): any {
         };
       }
 
-      // 5. JSON, JSONLink, and Flutter ARB
+      // 5. Fallback JSON
       try {
-        const parsed = JSON.parse(raw);
-        if (parsed.format === 'jsonlink') {
-          return {
-            type: 'jsonlink-project',
-            name: parsed.name,
-            languages: parsed.languages,
-            totalKeys: parsed.items.length,
-            items: parsed.items,
-          };
-        } else if (parsed['@@locale'] || Object.keys(parsed).some(k => k.startsWith('@'))) {
-          const lang = parsed['@@locale'] || 'en';
-          const descriptions: Record<string, string> = {};
-          for (const [k, v] of Object.entries(parsed)) {
-            if (k.startsWith('@') && !k.startsWith('@@') && typeof v === 'object' && v !== null) {
-              if ((v as any).description) descriptions[k.slice(1)] = (v as any).description;
-            }
-          }
-          const items: TranslationItem[] = [];
-          for (const [k, v] of Object.entries(parsed)) {
-            if (!k.startsWith('@')) {
-              const it: TranslationItem = { key: k, [lang]: String(v ?? '') };
-              if (descriptions[k]) it.description = descriptions[k];
-              items.push(it);
-            }
-          }
-          return {
-            type: 'flutter-arb',
-            locale: lang,
-            totalKeys: items.length,
-            items,
-          };
-        } else {
-          return {
-            type: 'json-object',
-            keysCount: Object.keys(parsed).length,
-            data: parsed,
-          };
-        }
+        return tryParseJsonFormat();
       } catch (err: any) {
         return { error: `Failed to parse translation content: ${err.message}` };
       }
@@ -440,116 +542,124 @@ function handleToolCall(name: string, args: any): any {
   }
 }
 
-// Setup JSON-RPC over stdio
-const rl = readline.createInterface({
-  input: process.stdin,
-  output: process.stdout,
-  terminal: false,
-});
+const isMain =
+  typeof process !== 'undefined' &&
+  Array.isArray(process.argv) &&
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-rl.on('line', line => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
+if (isMain) {
+  // Setup JSON-RPC over stdio
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: false,
+  });
 
-  try {
-    const req: JsonRpcRequest = JSON.parse(trimmed);
+  rl.on('line', line => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
 
-    // Handle MCP protocol methods
-    if (req.method === 'initialize') {
-      const resp: JsonRpcResponse = {
-        jsonrpc: '2.0',
-        id: req.id,
-        result: {
-          protocolVersion: '2024-11-05',
-          capabilities: {
-            tools: {},
-          },
-          serverInfo: {
-            name: 'json-link-mcp',
-            version: '1.0.0',
-            description: 'Model Context Protocol server for JSON Link i18n & Myanmar translation tools',
-          },
-        },
-      };
-      process.stdout.write(JSON.stringify(resp) + '\n');
-      return;
-    }
+    try {
+      const req: JsonRpcRequest = JSON.parse(trimmed);
 
-    if (req.method === 'notifications/initialized') {
-      // Client confirmed initialized, no reply needed
-      return;
-    }
-
-    if (req.method === 'ping') {
-      const resp: JsonRpcResponse = {
-        jsonrpc: '2.0',
-        id: req.id,
-        result: {},
-      };
-      process.stdout.write(JSON.stringify(resp) + '\n');
-      return;
-    }
-
-    if (req.method === 'tools/list') {
-      const resp: JsonRpcResponse = {
-        jsonrpc: '2.0',
-        id: req.id,
-        result: {
-          tools: TOOLS_MANIFEST,
-        },
-      };
-      process.stdout.write(JSON.stringify(resp) + '\n');
-      return;
-    }
-
-    if (req.method === 'tools/call') {
-      const toolName = req.params?.name;
-      const toolArgs = req.params?.arguments || {};
-
-      try {
-        const result = handleToolCall(toolName, toolArgs);
+      // Handle MCP protocol methods
+      if (req.method === 'initialize') {
         const resp: JsonRpcResponse = {
           jsonrpc: '2.0',
           id: req.id,
           result: {
-            content: [
-              {
-                type: 'text',
-                text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
-              },
-            ],
+            protocolVersion: '2024-11-05',
+            capabilities: {
+              tools: {},
+            },
+            serverInfo: {
+              name: 'json-link-mcp',
+              version: '1.0.0',
+              description: 'Model Context Protocol server for JSON Link i18n & Myanmar translation tools',
+            },
           },
         };
         process.stdout.write(JSON.stringify(resp) + '\n');
-      } catch (err: any) {
+        return;
+      }
+
+      if (req.method === 'notifications/initialized') {
+        // Client confirmed initialized, no reply needed
+        return;
+      }
+
+      if (req.method === 'ping') {
+        const resp: JsonRpcResponse = {
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {},
+        };
+        process.stdout.write(JSON.stringify(resp) + '\n');
+        return;
+      }
+
+      if (req.method === 'tools/list') {
+        const resp: JsonRpcResponse = {
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            tools: TOOLS_MANIFEST,
+          },
+        };
+        process.stdout.write(JSON.stringify(resp) + '\n');
+        return;
+      }
+
+      if (req.method === 'tools/call') {
+        const toolName = req.params?.name;
+        const toolArgs = req.params?.arguments || {};
+
+        try {
+          const result = handleToolCall(toolName, toolArgs);
+          const resp: JsonRpcResponse = {
+            jsonrpc: '2.0',
+            id: req.id,
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+                },
+              ],
+            },
+          };
+          process.stdout.write(JSON.stringify(resp) + '\n');
+        } catch (err: any) {
+          const resp: JsonRpcResponse = {
+            jsonrpc: '2.0',
+            id: req.id,
+            error: {
+              code: -32000,
+              message: err?.message || 'Tool execution error',
+            },
+          };
+          process.stdout.write(JSON.stringify(resp) + '\n');
+        }
+        return;
+      }
+
+      // Default error for unsupported method
+      if (req.id !== undefined) {
         const resp: JsonRpcResponse = {
           jsonrpc: '2.0',
           id: req.id,
           error: {
-            code: -32000,
-            message: err?.message || 'Tool execution error',
+            code: -32601,
+            message: `Method '${req.method}' not implemented`,
           },
         };
         process.stdout.write(JSON.stringify(resp) + '\n');
       }
-      return;
+    } catch (err: any) {
+      process.stderr.write(`Failed to parse JSON-RPC line: ${err.message}\n`);
     }
+  });
 
-    // Default error for unsupported method
-    if (req.id !== undefined) {
-      const resp: JsonRpcResponse = {
-        jsonrpc: '2.0',
-        id: req.id,
-        error: {
-          code: -32601,
-          message: `Method '${req.method}' not implemented`,
-        },
-      };
-      process.stdout.write(JSON.stringify(resp) + '\n');
-    }
-  } catch (err: any) {
-    process.stderr.write(`Failed to parse JSON-RPC line: ${err.message}\n`);
-  }
-});
-
-process.stderr.write('JSON Link MCP Server started (stdio JSON-RPC 2.0)\n');
+  process.stderr.write('JSON Link MCP Server started (stdio JSON-RPC 2.0)\n');
+}

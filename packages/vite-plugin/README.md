@@ -69,6 +69,18 @@ export default defineConfig({
 
 ---
 
+## CLI Localization Linter
+
+Audit translation files in CI or locally without opening the browser:
+
+```bash
+npx @jsonlink/vite-plugin lint --dir ./src/locales
+```
+
+Add `--ignore-extra-vars` to suppress non-blocking warnings when a target string introduces extra placeholders not present in the source language.
+
+---
+
 ## License
 
 MIT © [JSON Link Team](https://github.com/pyaephyomaungdev/json-link)

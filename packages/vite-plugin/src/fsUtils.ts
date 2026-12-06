@@ -122,26 +122,37 @@ export function isJsonLinkGeneratedI18n(content: string): boolean {
   );
 }
 
+const SAFE_LANG_CODE_REGEX = /^[a-zA-Z0-9_-]{1,32}$/;
+
+/**
+ * Validates that a language code is safe for filenames and TypeScript identifiers.
+ */
+export function isValidLanguageCode(lang: string): boolean {
+  return typeof lang === 'string' && SAFE_LANG_CODE_REGEX.test(lang);
+}
+
 /**
  * Generates reactive i18n.ts client loader for the given languages.
  */
 export function generateI18nTs(languages: string[]): string {
+  const safeLanguages = languages.filter(isValidLanguageCode);
   const sanitizeIdentifier = (lang: string) => {
     const cleaned = lang.replace(/[^a-zA-Z0-9_$]/g, '_');
     return /^[0-9]/.test(cleaned) ? `_${cleaned}` : cleaned;
   };
 
-  const imports = languages
-    .map(l => `import ${sanitizeIdentifier(l)} from './${l}.json';`)
+  const imports = safeLanguages
+    .map(l => `import ${sanitizeIdentifier(l)} from ${JSON.stringify(`./${l}.json`)};`)
     .join('\n');
 
-  const langArray = languages.map(l => `'${l}'`).join(', ');
+  const langArray = safeLanguages.map(l => JSON.stringify(l)).join(', ');
 
-  const resourceEntries = languages
-    .map(l => `  '${l}': ${sanitizeIdentifier(l)},`)
+  const resourceEntries = safeLanguages
+    .map(l => `  ${JSON.stringify(l)}: ${sanitizeIdentifier(l)},`)
     .join('\n');
 
-  const defaultLang = languages.includes('en') ? 'en' : (languages[0] || 'en');
+  const defaultLang = safeLanguages.includes('en') ? 'en' : (safeLanguages[0] || 'en');
+  const defaultLangLiteral = JSON.stringify(defaultLang);
 
   return `/* ${JSONLINK_I18N_MARKER} — JSON Link regenerates this file on save */
 import { useSyncExternalStore } from 'react';
@@ -154,7 +165,7 @@ export const resources: Record<SupportedLanguage, Record<string, any>> = {
 ${resourceEntries}
 };
 
-let currentLanguage: SupportedLanguage = '${defaultLang}';
+let currentLanguage: SupportedLanguage = ${defaultLangLiteral};
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -200,11 +211,11 @@ export function t(
   lang?: SupportedLanguage
 ): string {
   const activeLang = lang || currentLanguage;
-  const dict = resources[activeLang] || resources['${defaultLang}'] || {};
+  const dict = resources[activeLang] || resources[${defaultLangLiteral}] || {};
   let text = resolveValue(dict, key);
 
   if (text === undefined) {
-    text = resolveValue(resources['${defaultLang}'] || {}, key) ?? key;
+    text = resolveValue(resources[${defaultLangLiteral}] || {}, key) ?? key;
   }
 
   if (params && typeof text === 'string') {
@@ -252,23 +263,32 @@ export function writeLocalesToDisk(
   nested = false,
   indent = 2
 ): { updatedFiles: string[] } {
-  if (!fs.existsSync(resolvedDir)) {
-    fs.mkdirSync(resolvedDir, { recursive: true });
+  for (const lang of languages) {
+    if (!isValidLanguageCode(lang)) {
+      throw new Error(`Invalid language code: ${lang}`);
+    }
+  }
+
+  const resolvedRoot = path.resolve(resolvedDir);
+  if (!fs.existsSync(resolvedRoot)) {
+    fs.mkdirSync(resolvedRoot, { recursive: true });
   }
 
   const updatedFiles: string[] = [];
 
   // 1. Clean up deleted language json files on disk
-  if (fs.existsSync(resolvedDir)) {
-    const existingFiles = fs.readdirSync(resolvedDir);
+  if (fs.existsSync(resolvedRoot)) {
+    const existingFiles = fs.readdirSync(resolvedRoot);
     for (const file of existingFiles) {
       if (file.endsWith('.json') && !file.startsWith('.')) {
         const langName = path.basename(file, '.json');
         if (!languages.includes(langName)) {
-          const removedPath = path.join(resolvedDir, file);
-          try {
-            fs.unlinkSync(removedPath);
-          } catch { }
+          const removedPath = path.resolve(resolvedRoot, file);
+          if (removedPath.startsWith(resolvedRoot + path.sep)) {
+            try {
+              fs.unlinkSync(removedPath);
+            } catch { }
+          }
         }
       }
     }
@@ -284,7 +304,10 @@ export function writeLocalesToDisk(
     }
 
     const outputData = nested ? unflattenObject(flatDict) : flatDict;
-    const filePath = path.join(resolvedDir, `${lang}.json`);
+    const filePath = path.resolve(resolvedRoot, `${lang}.json`);
+    if (!filePath.startsWith(resolvedRoot + path.sep)) {
+      throw new Error(`Refusing to write outside locales directory: ${lang}`);
+    }
     fs.writeFileSync(filePath, JSON.stringify(outputData, null, indent) + '\n', 'utf-8');
     updatedFiles.push(filePath);
   }

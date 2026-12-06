@@ -10,9 +10,9 @@ An official **Model Context Protocol (MCP)** server for **JSON Link**, allowing 
 | :--- | :--- |
 | `convert_zawgyi` | Lossless Rabbit converter between Myanmar Zawgyi font encoding and international Myanmar Unicode standard with automatic detection. |
 | `validate_variables` | Ensures all interpolation variables (`{username}`, `%s`, `{{count}}`, `$name`) from source strings are preserved in translations without syntax damage. |
-| `lint_translations` | Comprehensive QA scanner checking for leading/trailing whitespace, missing keys, variable mismatches, text expansion risk, and Zawgyi font issues. |
-| `read_translations` | Parses translation files (`.json`, `.jsonlink`, `.yaml`, `.xml`, `.strings`) into normalized JSON Link records. |
-| `export_bundle` | Generates framework-ready localization files (`Next.js / React JSON`, `Flutter ARB`, `iOS Localizable.strings`, `Android strings.xml`, `TypeScript d.ts`). |
+| `lint_translations` | Comprehensive QA scanner checking for leading/trailing whitespace, missing keys, variable mismatches (with optional `ignoreExtraVariables`), text expansion risk, and Zawgyi font issues. |
+| `read_translations` | Parses translation files (`.json`, `.jsonlink`, `.arb`, `.xml`, `.strings`, `.xlf`, `.xliff`, `.po`, `.pot`) into normalized JSON Link records. |
+| `export_bundle` | Generates framework-ready localization files (`json-flat`, `json-nested`, `flutter-arb`, `ios-strings`, `android-xml`, `typescript-dts`, `xliff`, `gettext-po`). |
 
 ---
 
@@ -77,6 +77,12 @@ npm run build
 
 ---
 
+### 3. Workspace Confinement (`JSONLINK_WORKSPACE`)
+
+File reads via `filePath` are confined to `JSONLINK_WORKSPACE` (defaulting to `process.cwd()`), with hidden directories and symlinks escaping the workspace blocked.
+
+---
+
 ## Example AI Prompts
 
 Once configured, you can prompt your AI assistant naturally:
@@ -115,4 +121,4 @@ proc.stdin.write(JSON.stringify({
 
 ## License
 
-MIT © [Pyae Phyo Maung](https://github.com/PyaePhyoM)
+MIT © [Pyae Phyo Maung](https://github.com/pyaephyomaungdev/json-link)

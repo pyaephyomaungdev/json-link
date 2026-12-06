@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.2] - 2026-12-07
+
+### Added
+- **Direct Drop & GitHub Sync XLIFF/PO Parity**: Added `.xlf`/`.xliff` and `.po`/`.pot` support to workspace drag-and-drop (`handleDirectFiles`) and `GitHubSyncModal` (Pull parsing and Push/PR generation).
+- **ICU `select`/`selectordinal` Evaluation & Builder Hydration**: Upgraded `evaluateIcuMessage` with balanced-brace branch parsing for `plural`, `selectordinal`, and `select`, and hydrated `IcuBuilderModal` directly from existing cell expressions on open.
+- **Automated Test & DX Baseline**: Added unit and middleware security test suites for `@jsonlink/mcp` (`mcp/src/__tests__/mcp.test.ts`) and `@jsonlink/vite-plugin` (`plugin.test.ts`), added a unified `npm run verify` script, and created root `AGENTS.md`.
+
+### Changed
+- **Performance & Bundle Splitting**: Conditionally mounted all 23 lazy modals and guarded closed-modal `useMemo` scans; lazy-loaded `vendor-collab` (`yjs`/`y-webrtc`) via `collabMeta.ts` and split `vendor-react`; debounced draft persistence (500ms + `visibilitychange`/`pagehide` flush); batched `upsertMemoryEntries` with incremental IndexedDB writes; memoized `SpreadsheetTable` missing counts and key lookups; coalesced Yjs remote sync via `afterTransaction`.
+- **CI, Dependencies & Marketing Pages**: Expanded `.github/workflows/ci.yml` to run `oxlint` and all subpackage builds (`mcp`, `vite-plugin`, `create-jsonlink`), untracked stale `packages/vite-plugin/client/` artifacts, removed unused `playwright-core`, declared `ws` explicitly, and updated Landing, About, and package READMEs.
+
+### Fixed
+- **AI Translate Glossary & Error Reporting**: Fixed `openrouter.ts` to format `GlossaryEntry[]` via `formatGlossaryForPrompt` instead of `Object.entries()`, forwarded stored glossary rules and `item.description` context notes from `AiTranslateModal`, stopped item-by-item retry loops on fatal 401/402/403 responses, and surfaced errors instead of closing silently.
+- **`@jsonlink/mcp` Zawgyi & JSON Parsing**: Replaced truncated `mcp/src/tools.ts` conversion rules with the full Rabbit engine (`mcp/src/myanmarFont.ts`) and prioritized JSON parsing in `read_translations` before XML/PO sniffing.
+- **Parser Edge Cases**: Required plain-object child values for `isMultiLangRoot` so flat JSON files with 2-letter keys (`{"ok":"OK","no":"No"}`) never import 0 keys, and fixed single-pass backslash unescaping (`\\n`) in `.strings` and `.po` parsers.
+
+### Security
+- **Vite Dev Server Hardening**: Enforced `Content-Type: application/json`, same-origin `Origin`/`Host`/`Sec-Fetch-Site` checks, and a 10 MB body limit on `POST /__jsonlink/api/locales`; validated `isValidLanguageCode` and directory containment in `writeLocalesToDisk`; serialized `generateI18nTs` and `window.__JSONLINK_DEV_MODE__` safely; added symlink-aware containment in static/font serving; removed external Google Fonts and inline `onclick` XSS vectors from `dashboardHtml.ts`.
+- **`@jsonlink/mcp` & Export Hardening**: Confined `isSafeFilePath` to `JSONLINK_WORKSPACE`/`cwd`, replaced `[\s\S]*?` XML regexes with a linear tag scanner, added prototype-pollution guards to `mcp/src/tools.ts` `unflattenObject`, neutralized CSV formula triggers (CWE-1236) in `exporter.ts`, and sanitized XLIFF/PO/ZIP metadata.
+
+---
+
 ## [1.2.1] - 2026-12-06
 
 ### Security

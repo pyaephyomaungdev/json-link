@@ -1,13 +1,21 @@
+function escapeHtmlAttr(str: string): string {
+  return (str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function getDashboardHtml(baseRoute: string, localesDirName: string): string {
+  const safeLocalesDir = escapeHtmlAttr(localesDirName);
+  const safeApiBase = JSON.stringify(`${baseRoute}/api/locales`).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>JSON Link — Dev Dashboard</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+Myanmar:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
       --background: #f8fafc;
@@ -667,7 +675,7 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
       <span class="pill-badge pill-blue">Vite HMR</span>
       <span class="pill-badge pill-muted" title="Target Directory">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        ${localesDirName}
+        ${safeLocalesDir}
       </span>
     </div>
 
@@ -805,7 +813,7 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
 
   <script>
 
-  const API_BASE = "${baseRoute}/api/locales";
+  const API_BASE = ${safeApiBase};
   let languages = [];
   let records = [];
   let isDirty = false;
@@ -854,8 +862,10 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
     
     languages.forEach(function(lang, idx) {
       const colLetter = getColLetter(idx + 1);
-      headHtml += "<th><div class=\\"th-content\\"><div class=\\"col-header-left\\"><span class=\\"col-letter\\">" + colLetter + "</span><span class=\\"lang-badge\\">" + escapeHtml(lang.toUpperCase()) + "</span></div>" +
-        (languages.length > 1 ? "<button class=\\"th-btn\\" onclick=\\"deleteLanguage('" + escapeHtml(lang) + "')\\" title=\\"Delete " + lang.toUpperCase() + " locale\\"><svg width=\\"12\\" height=\\"12\\" viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\"><line x1=\\"18\\" y1=\\"6\\" x2=\\"6\\" y2=\\"18\\"></line><line x1=\\"6\\" y1=\\"6\\" x2=\\"18\\" y2=\\"18\\"></line></svg></button>" : "") +
+      const safeLang = escapeHtml(lang);
+      const safeLangUpper = escapeHtml(lang.toUpperCase());
+      headHtml += "<th><div class=\\"th-content\\"><div class=\\"col-header-left\\"><span class=\\"col-letter\\">" + colLetter + "</span><span class=\\"lang-badge\\">" + safeLangUpper + "</span></div>" +
+        (languages.length > 1 ? "<button class=\\"th-btn\\" data-action=\\"delete-lang\\" data-lang=\\"" + safeLang + "\\" title=\\"Delete " + safeLangUpper + " locale\\"><svg width=\\"12\\" height=\\"12\\" viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\"><line x1=\\"18\\" y1=\\"6\\" x2=\\"6\\" y2=\\"18\\"></line><line x1=\\"6\\" y1=\\"6\\" x2=\\"18\\" y2=\\"18\\"></line></svg></button>" : "") +
         "</div></th>";
     });
 
@@ -886,15 +896,15 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
     filtered.forEach(function(r, idx) {
       const originalIndex = records.indexOf(r);
       bodyHtml += "<tr><td class=\\"row-index-cell\\">" + (idx + 1) + "</td>" +
-        "<td class=\\"key-cell\\"><input class=\\"key-input\\" value=\\"" + escapeHtml(r.key) + "\\" onchange=\\"updateKey(" + originalIndex + ", this.value)\\" placeholder=\\"key.name\\" spellcheck=\\"false\\" /></td>";
+        "<td class=\\"key-cell\\"><input class=\\"key-input\\" data-action=\\"update-key\\" data-index=\\"" + originalIndex + "\\" value=\\"" + escapeHtml(r.key) + "\\" placeholder=\\"key.name\\" spellcheck=\\"false\\" /></td>";
       
       languages.forEach(function(lang) {
-        bodyHtml += "<td class=\\"val-cell\\"><textarea class=\\"val-textarea\\" oninput=\\"autoGrow(this); updateVal(" + originalIndex + ", '" + escapeHtml(lang) + "', this.value)\\" placeholder=\\"Empty translation...\\" rows=\\"1\\">" + escapeHtml(r[lang] || "") + "</textarea></td>";
+        bodyHtml += "<td class=\\"val-cell\\"><textarea class=\\"val-textarea\\" data-action=\\"update-val\\" data-index=\\"" + originalIndex + "\\" data-lang=\\"" + escapeHtml(lang) + "\\" placeholder=\\"Empty translation...\\" rows=\\"1\\">" + escapeHtml(r[lang] || "") + "</textarea></td>";
       });
 
       bodyHtml += "<td class=\\"actions-cell\\"><div class=\\"row-actions-wrap\\">" +
-        "<button class=\\"action-icon-btn\\" onclick=\\"copyKey('" + escapeHtml(r.key) + "', this)\\" title=\\"Copy Key\\"><svg width=\\"13\\" height=\\"13\\" viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\"><rect x=\\"9\\" y=\\"9\\" width=\\"13\\" height=\\"13\\" rx=\\"2\\" ry=\\"2\\"></rect><path d=\\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\\"></path></svg></button>" +
-        "<button class=\\"action-icon-btn delete\\" onclick=\\"deleteRow(" + originalIndex + ")\\" title=\\"Delete Key\\"><svg width=\\"13\\" height=\\"13\\" viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\"><polyline points=\\"3 6 5 6 21 6\\"></polyline><path d=\\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\\"></path></svg></button>" +
+        "<button class=\\"action-icon-btn\\" data-action=\\"copy-key\\" data-index=\\"" + originalIndex + "\\" title=\\"Copy Key\\"><svg width=\\"13\\" height=\\"13\\" viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\"><rect x=\\"9\\" y=\\"9\\" width=\\"13\\" height=\\"13\\" rx=\\"2\\" ry=\\"2\\"></rect><path d=\\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\\"></path></svg></button>" +
+        "<button class=\\"action-icon-btn delete\\" data-action=\\"delete-row\\" data-index=\\"" + originalIndex + "\\" title=\\"Delete Key\\"><svg width=\\"13\\" height=\\"13\\" viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\"><polyline points=\\"3 6 5 6 21 6\\"></polyline><path d=\\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\\"></path></svg></button>" +
         "</div></td></tr>";
     });
 
@@ -910,8 +920,48 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
   }
 
   function escapeHtml(str) {
-    return (str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    return (str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
+
+  document.getElementById("tableHead").addEventListener("click", function(e) {
+    const btn = e.target.closest("[data-action='delete-lang']");
+    if (btn) {
+      deleteLanguage(btn.getAttribute("data-lang"));
+    }
+  });
+
+  document.getElementById("tableBody").addEventListener("input", function(e) {
+    const el = e.target;
+    if (el.getAttribute("data-action") === "update-val") {
+      autoGrow(el);
+      updateVal(Number(el.getAttribute("data-index")), el.getAttribute("data-lang"), el.value);
+    }
+  });
+
+  document.getElementById("tableBody").addEventListener("change", function(e) {
+    const el = e.target;
+    if (el.getAttribute("data-action") === "update-key") {
+      updateKey(Number(el.getAttribute("data-index")), el.value);
+    }
+  });
+
+  document.getElementById("tableBody").addEventListener("click", function(e) {
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    const action = btn.getAttribute("data-action");
+    const idx = Number(btn.getAttribute("data-index"));
+    if (action === "copy-key") {
+      const rec = records[idx];
+      if (rec) copyKey(rec.key, btn);
+    } else if (action === "delete-row") {
+      deleteRow(idx);
+    }
+  });
 
   window.updateKey = function(idx, newKey) {
     const clean = newKey.trim();

@@ -47,7 +47,7 @@ import { useCollabSession } from '@/hooks/useCollabSession';
 import {
   CollabPeerUser,
   generateRandomPeerProfile,
-} from '@/lib/collaboration';
+} from '@/lib/collabMeta';
 import {
   storeDirectoryHandle,
   getStoredDirectoryHandle,
@@ -56,7 +56,7 @@ import {
   readTranslationsFromDirectory,
   writeTranslationsToDirectory,
 } from '@/lib/fileSystem';
-import { upsertMemoryEntry } from '@/lib/translationMemory';
+import { upsertMemoryEntry, upsertMemoryEntries } from '@/lib/translationMemory';
 import { Logo } from '@/components/Logo';
 import { applyDocumentSeo } from '@/seo/applyDocumentSeo';
 import { onSameTabLinkClick } from '@/lib/sameTabLink';
@@ -72,6 +72,8 @@ import {
   parseIosStrings,
   parseYamlFileWithReport,
   parseArbFile,
+  parseXliffFile,
+  parsePoFile,
   mergeTranslations,
   localePathFromFile,
   mergeItemSubset,
@@ -393,14 +395,23 @@ export function App() {
   // Timestamp until which all sample auto-restore or bleed-through clicks are blocked
   const exitCooldownUntilRef = useRef<number>(0);
 
-  // Auto-save draft to localStorage & IndexedDB whenever spreadsheet data changes
+  // Auto-save draft to localStorage & IndexedDB with debounce + lifecycle flush
   useEffect(() => {
     if (isExitingRef.current) {
       clearLocalDraft();
       return;
     }
-    if (items.length > 0) {
+    if (items.length === 0) {
+      clearLocalDraft();
+      return;
+    }
+
+    const flushDraft = () => {
       saveLocalDraft(projectName, items, languages);
+    };
+
+    const draftTimer = setTimeout(flushDraft, 500);
+    const recentTimer = setTimeout(() => {
       recordRecentProject({
         format: 'jsonlink',
         version: '1.0.0',
@@ -409,9 +420,28 @@ export function App() {
         languages,
         items,
       }).catch(() => {});
-    } else {
-      clearLocalDraft();
-    }
+    }, 3000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        clearTimeout(draftTimer);
+        flushDraft();
+      }
+    };
+    const handlePageHide = () => {
+      clearTimeout(draftTimer);
+      flushDraft();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      clearTimeout(draftTimer);
+      clearTimeout(recentTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
   }, [items, languages, projectName]);
 
   // Warn before accidental page reload or tab close when translation data exists
@@ -1413,6 +1443,18 @@ export function App() {
               }
             }
           }
+        } else if (ext === 'xlf' || ext === 'xliff') {
+          const text = await file.text();
+          const parsed = parseXliffFile(text, file.name);
+          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
+          incomingItems = res.items;
+          incomingLanguages = res.languages;
+        } else if (ext === 'po' || ext === 'pot') {
+          const text = await file.text();
+          const parsed = parsePoFile(text, file.name);
+          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
+          incomingItems = res.items;
+          incomingLanguages = res.languages;
         }
       }
 
@@ -1538,18 +1580,18 @@ export function App() {
   };
 
   const handleUpdateRowStatus = (key: string, status: RowStatus) => {
+    const sourceLang = languages[0] || 'en';
+    const tmBatch: Array<{ sourceText: string; sourceLang: string; targetLang: string; targetText: string }> = [];
+
     setItems(
       items.map(item => {
         if (item.key !== key) return item;
         if (status === 'approved') {
-          const sourceLang = languages[0] || 'en';
           const srcText = item[sourceLang];
           if (srcText) {
             for (const lang of languages) {
               if (lang !== sourceLang && item[lang]) {
-                try {
-                  upsertMemoryEntry(srcText, sourceLang, lang, item[lang]!);
-                } catch {}
+                tmBatch.push({ sourceText: srcText, sourceLang, targetLang: lang, targetText: item[lang]! });
               }
             }
           }
@@ -1557,11 +1599,18 @@ export function App() {
         return { ...item, status };
       })
     );
+
+    if (tmBatch.length > 0) {
+      try {
+        upsertMemoryEntries(tmBatch);
+      } catch {}
+    }
   };
 
   const handleBulkUpdateStatus = (keys: string[], status: RowStatus) => {
     const keySet = new Set(keys);
     const sourceLang = languages[0] || 'en';
+    const tmBatch: Array<{ sourceText: string; sourceLang: string; targetLang: string; targetText: string }> = [];
 
     setItems(
       items.map(item => {
@@ -1571,9 +1620,7 @@ export function App() {
           if (srcText) {
             for (const lang of languages) {
               if (lang !== sourceLang && item[lang]) {
-                try {
-                  upsertMemoryEntry(srcText, sourceLang, lang, item[lang]!);
-                } catch {}
+                tmBatch.push({ sourceText: srcText, sourceLang, targetLang: lang, targetText: item[lang]! });
               }
             }
           }
@@ -1581,6 +1628,12 @@ export function App() {
         return { ...item, status };
       })
     );
+
+    if (tmBatch.length > 0) {
+      try {
+        upsertMemoryEntries(tmBatch);
+      } catch {}
+    }
   };
 
   const handleBulkDeleteRows = (keys: string[]) => {
@@ -2503,8 +2556,8 @@ export function App() {
             onClearFilters={handleClearFilters}
             collabPeers={collabPeers}
             onActiveCellChange={handleActiveCellChange}
-            onPointerMove={handlePointerMove}
-            onPointerLeave={handlePointerLeave}
+            onPointerMove={collabSession ? handlePointerMove : undefined}
+            onPointerLeave={collabSession ? handlePointerLeave : undefined}
             onScrollPositionChange={handleCollabScroll}
             followingPeerName={followingPeerName}
             onStopFollowing={() => setFollowingPeerName(null)}
@@ -2548,7 +2601,7 @@ export function App() {
         onOpenChange={setIsAddKeyOpen}
         languages={languages}
         onAddKey={handleAddKey}
-        existingKeys={items.map(i => i.key)}
+        existingKeys={isAddKeyOpen ? items.map(i => i.key) : []}
       />
 
       <AddLanguageDialog
@@ -2559,251 +2612,297 @@ export function App() {
       />
 
       <Suspense fallback={null}>
-        <ImportModal
-          open={isImportOpen}
-          onOpenChange={setIsImportOpen}
-          currentItems={items}
-          currentLanguages={languages}
-          onImportComplete={handleImportComplete}
-        />
+        {isImportOpen && (
+          <ImportModal
+            open={isImportOpen}
+            onOpenChange={setIsImportOpen}
+            currentItems={items}
+            currentLanguages={languages}
+            onImportComplete={handleImportComplete}
+          />
+        )}
 
-        <ExportModal
-          open={isExportOpen}
-          onOpenChange={setIsExportOpen}
-          items={items}
-          languages={languages}
-          defaultFilename={projectName}
-        />
+        {isExportOpen && (
+          <ExportModal
+            open={isExportOpen}
+            onOpenChange={setIsExportOpen}
+            items={items}
+            languages={languages}
+            defaultFilename={projectName}
+          />
+        )}
 
-        <ExitConfirmDialog
-          open={isExitConfirmOpen}
-          onOpenChange={setIsExitConfirmOpen}
-          items={items}
-          languages={languages}
-          onConfirmExit={handleConfirmExit}
-          defaultProjectName={projectName}
-        />
+        {isExitConfirmOpen && (
+          <ExitConfirmDialog
+            open={isExitConfirmOpen}
+            onOpenChange={setIsExitConfirmOpen}
+            items={items}
+            languages={languages}
+            onConfirmExit={handleConfirmExit}
+            defaultProjectName={projectName}
+          />
+        )}
 
-        <SaveProjectModal
-          open={isSaveProjectOpen}
-          onOpenChange={setIsSaveProjectOpen}
-          items={items}
-          languages={languages}
-          defaultProjectName={projectName}
-        />
+        {isSaveProjectOpen && (
+          <SaveProjectModal
+            open={isSaveProjectOpen}
+            onOpenChange={setIsSaveProjectOpen}
+            items={items}
+            languages={languages}
+            defaultProjectName={projectName}
+          />
+        )}
 
-        <ShareModal
-          open={isShareModalOpen}
-          onOpenChange={setIsShareModalOpen}
-          items={items}
-          languages={languages}
-          projectName={projectName}
-        />
+        {isShareModalOpen && (
+          <ShareModal
+            open={isShareModalOpen}
+            onOpenChange={setIsShareModalOpen}
+            items={items}
+            languages={languages}
+            projectName={projectName}
+          />
+        )}
 
-        <UnlockShareDialog
-          open={isUnlockDialogOpen}
-          onOpenChange={setIsUnlockDialogOpen}
-          shareHash={pendingShareHash || ''}
-          encryptedFileContent={pendingEncryptedFile?.content}
-          onUnlocked={handleShareUnlocked}
-          onCancel={() => {
-            setPendingShareHash(null);
-            setPendingEncryptedFile(null);
-            if (typeof window !== 'undefined' && window.location.hash) {
-              window.history.replaceState(null, '', window.location.pathname);
-            }
-          }}
-        />
+        {isUnlockDialogOpen && (
+          <UnlockShareDialog
+            open={isUnlockDialogOpen}
+            onOpenChange={setIsUnlockDialogOpen}
+            shareHash={pendingShareHash || ''}
+            encryptedFileContent={pendingEncryptedFile?.content}
+            onUnlocked={handleShareUnlocked}
+            onCancel={() => {
+              setPendingShareHash(null);
+              setPendingEncryptedFile(null);
+              if (typeof window !== 'undefined' && window.location.hash) {
+                window.history.replaceState(null, '', window.location.pathname);
+              }
+            }}
+          />
+        )}
 
-        <CollabPinDialog
-          open={Boolean(pendingCollabRoomId)}
-          onOpenChange={open => {
-            if (!open) cancelCollabPin();
-          }}
-          roomId={pendingCollabRoomId || ''}
-          onJoin={joinCollabWithPin}
-          onCancel={cancelCollabPin}
-          errorMessage={collabAuthError}
-          onClearError={clearCollabAuthError}
-          isConnecting={isCollabConnecting}
-        />
+        {Boolean(pendingCollabRoomId) && (
+          <CollabPinDialog
+            open={Boolean(pendingCollabRoomId)}
+            onOpenChange={open => {
+              if (!open) cancelCollabPin();
+            }}
+            roomId={pendingCollabRoomId || ''}
+            onJoin={joinCollabWithPin}
+            onCancel={cancelCollabPin}
+            errorMessage={collabAuthError}
+            onClearError={clearCollabAuthError}
+            isConnecting={isCollabConnecting}
+          />
+        )}
 
         {/* AI Auto-Translation Modal */}
-        <AiTranslateModal
-          isOpen={isAiTranslateOpen}
-          onClose={() => {
-            setIsAiTranslateOpen(false);
-            setAiTargetLang(undefined);
-            setAiTargetKey(undefined);
-            setAiTargetKeys(undefined);
-          }}
-          items={items}
-          languages={languages}
-          onApplyTranslations={setItems}
-          preselectedTargetLang={aiTargetLang}
-          targetKey={aiTargetKey}
-          targetKeys={aiTargetKeys}
-        />
+        {isAiTranslateOpen && (
+          <AiTranslateModal
+            isOpen={isAiTranslateOpen}
+            onClose={() => {
+              setIsAiTranslateOpen(false);
+              setAiTargetLang(undefined);
+              setAiTargetKey(undefined);
+              setAiTargetKeys(undefined);
+            }}
+            items={items}
+            languages={languages}
+            onApplyTranslations={setItems}
+            preselectedTargetLang={aiTargetLang}
+            targetKey={aiTargetKey}
+            targetKeys={aiTargetKeys}
+          />
+        )}
 
         {/* Command Palette (Ctrl+K / Cmd+K) */}
-        <CommandPalette
-          isOpen={isCommandPaletteOpen}
-          onClose={() => setIsCommandPaletteOpen(false)}
-          commands={paletteCommands}
-        />
+        {isCommandPaletteOpen && (
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            commands={paletteCommands}
+          />
+        )}
 
         {/* Diff & Merge Modal on Import */}
-        <DiffMergeModal
-          isOpen={isDiffMergeOpen}
-          onClose={() => {
-            setIsDiffMergeOpen(false);
-            setPendingDiff(null);
-          }}
-          diff={pendingDiff}
-          onConfirmMerge={handleConfirmMerge}
-        />
+        {isDiffMergeOpen && (
+          <DiffMergeModal
+            isOpen={isDiffMergeOpen}
+            onClose={() => {
+              setIsDiffMergeOpen(false);
+              setPendingDiff(null);
+            }}
+            diff={pendingDiff}
+            onConfirmMerge={handleConfirmMerge}
+          />
+        )}
 
         {/* Reusable Custom Modal Confirmation / Alert Dialog */}
-        <ConfirmDialog
-          config={confirmDialog}
-          onClose={() => setConfirmDialog(null)}
-        />
+        {Boolean(confirmDialog) && (
+          <ConfirmDialog
+            config={confirmDialog}
+            onClose={() => setConfirmDialog(null)}
+          />
+        )}
 
         {/* Find & Replace Across Languages (Cmd+F / Cmd+H) */}
-        <FindReplaceModal
-          isOpen={isFindReplaceOpen}
-          onClose={() => setIsFindReplaceOpen(false)}
-          items={items}
-          languages={languages}
-          initialTab={findReplaceInitialTab}
-          onApplyReplace={(updatedItems) => {
-            setItems(updatedItems);
-          }}
-          onJumpToKey={(key) => {
-            setSearchQuery(key);
-          }}
-          onFilterTable={(query) => {
-            setSearchQuery(query);
-          }}
-        />
+        {isFindReplaceOpen && (
+          <FindReplaceModal
+            isOpen={isFindReplaceOpen}
+            onClose={() => setIsFindReplaceOpen(false)}
+            items={items}
+            languages={languages}
+            initialTab={findReplaceInitialTab}
+            onApplyReplace={(updatedItems) => {
+              setItems(updatedItems);
+            }}
+            onJumpToKey={(key) => {
+              setSearchQuery(key);
+            }}
+            onFilterTable={(query) => {
+              setSearchQuery(query);
+            }}
+          />
+        )}
 
         {/* Localization Health & Completion Scorecard */}
-        <ScorecardModal
-          isOpen={isScorecardOpen}
-          onClose={() => setIsScorecardOpen(false)}
-          items={items}
-          languages={languages}
-          sourceLanguage={languages.includes('en') ? 'en' : languages[0]}
-          onTranslateMissing={(targetLang) => {
-            handleOpenAiTranslate(targetLang);
-          }}
-          ignoreExtraVariables={ignoreExtraVariables}
-          onToggleIgnoreExtraVariables={handleToggleIgnoreExtraVariables}
-        />
+        {isScorecardOpen && (
+          <ScorecardModal
+            isOpen={isScorecardOpen}
+            onClose={() => setIsScorecardOpen(false)}
+            items={items}
+            languages={languages}
+            sourceLanguage={languages.includes('en') ? 'en' : languages[0]}
+            onTranslateMissing={(targetLang) => {
+              handleOpenAiTranslate(targetLang);
+            }}
+            ignoreExtraVariables={ignoreExtraVariables}
+            onToggleIgnoreExtraVariables={handleToggleIgnoreExtraVariables}
+          />
+        )}
 
         {/* Standalone AI Translation Glossary & Termbase */}
-        <GlossaryModal
-          isOpen={isGlossaryOpen}
-          onClose={() => setIsGlossaryOpen(false)}
-        />
+        {isGlossaryOpen && (
+          <GlossaryModal
+            isOpen={isGlossaryOpen}
+            onClose={() => setIsGlossaryOpen(false)}
+          />
+        )}
 
         {/* Localization QA & Consistency Linter */}
-        <LinterModal
-          isOpen={isLinterOpen}
-          onClose={() => setIsLinterOpen(false)}
-          items={items}
-          languages={languages}
-          onApplyItems={setItems}
-          onJumpToCell={(key) => {
-            setSearchQuery(key);
-          }}
-          ignoreExtraVariables={ignoreExtraVariables}
-          onToggleIgnoreExtraVariables={handleToggleIgnoreExtraVariables}
-        />
+        {isLinterOpen && (
+          <LinterModal
+            isOpen={isLinterOpen}
+            onClose={() => setIsLinterOpen(false)}
+            items={items}
+            languages={languages}
+            onApplyItems={setItems}
+            onJumpToCell={(key) => {
+              setSearchQuery(key);
+            }}
+            ignoreExtraVariables={ignoreExtraVariables}
+            onToggleIgnoreExtraVariables={handleToggleIgnoreExtraVariables}
+          />
+        )}
 
         {/* Local Folder Direct Sync Modal */}
-        <FolderSyncModal
-          isOpen={isFolderSyncOpen}
-          onClose={() => setIsFolderSyncOpen(false)}
-          folderName={linkedFolderName}
-          fileCount={languages.length}
-          lastSyncedAt={lastSyncedAt}
-          autoSync={autoSync}
-          onToggleAutoSync={handleToggleAutoSync}
-          onSelectFolder={handleSelectFolder}
-          onSyncToDisk={handleSyncToDisk}
-          onReloadFromDisk={handleReloadFromDisk}
-          onDisconnectFolder={handleDisconnectFolder}
-          isSyncing={isSyncing}
-        />
+        {isFolderSyncOpen && (
+          <FolderSyncModal
+            isOpen={isFolderSyncOpen}
+            onClose={() => setIsFolderSyncOpen(false)}
+            folderName={linkedFolderName}
+            fileCount={languages.length}
+            lastSyncedAt={lastSyncedAt}
+            autoSync={autoSync}
+            onToggleAutoSync={handleToggleAutoSync}
+            onSelectFolder={handleSelectFolder}
+            onSyncToDisk={handleSyncToDisk}
+            onReloadFromDisk={handleReloadFromDisk}
+            onDisconnectFolder={handleDisconnectFolder}
+            isSyncing={isSyncing}
+          />
+        )}
 
         {/* GitHub Localization Sync & Pull Request Modal */}
-        <GitHubSyncModal
-          isOpen={isGitHubSyncOpen}
-          onClose={() => setIsGitHubSyncOpen(false)}
-          items={items}
-          languages={languages}
-          onImportTranslations={handleImportComplete}
-        />
+        {isGitHubSyncOpen && (
+          <GitHubSyncModal
+            isOpen={isGitHubSyncOpen}
+            onClose={() => setIsGitHubSyncOpen(false)}
+            items={items}
+            languages={languages}
+            onImportTranslations={handleImportComplete}
+          />
+        )}
 
         {/* Translation Memory (TM Cache) Modal */}
-        <TranslationMemoryModal
-          isOpen={isTranslationMemoryOpen}
-          onClose={() => setIsTranslationMemoryOpen(false)}
-          items={items}
-          languages={languages}
-        />
+        {isTranslationMemoryOpen && (
+          <TranslationMemoryModal
+            isOpen={isTranslationMemoryOpen}
+            onClose={() => setIsTranslationMemoryOpen(false)}
+            items={items}
+            languages={languages}
+          />
+        )}
 
         {/* Duplicate Value Finder Modal */}
-        <DuplicateFinderModal
-          isOpen={isDuplicateFinderOpen}
-          onClose={() => setIsDuplicateFinderOpen(false)}
-          items={items}
-          languages={languages}
-          onSelectKey={(key) => {
-            setSearchQuery(key);
-          }}
-        />
+        {isDuplicateFinderOpen && (
+          <DuplicateFinderModal
+            isOpen={isDuplicateFinderOpen}
+            onClose={() => setIsDuplicateFinderOpen(false)}
+            items={items}
+            languages={languages}
+            onSelectKey={(key) => {
+              setSearchQuery(key);
+            }}
+          />
+        )}
 
         {/* ICU Plural & Variable Tester Modal */}
-        <IcuTesterModal
-          isOpen={isIcuTesterOpen}
-          onClose={() => setIsIcuTesterOpen(false)}
-          items={items}
-          languages={languages}
-        />
+        {isIcuTesterOpen && (
+          <IcuTesterModal
+            isOpen={isIcuTesterOpen}
+            onClose={() => setIsIcuTesterOpen(false)}
+            items={items}
+            languages={languages}
+          />
+        )}
 
         {/* Real-time WebRTC Collaboration Modal */}
-        <LiveCollabModal
-          isOpen={isCollabModalOpen}
-          onClose={() => setIsCollabModalOpen(false)}
-          isConnected={Boolean(collabSession)}
-          currentRoomId={collabSession?.roomId || null}
-          currentRoomPassword={collabPassword}
-          peers={collabPeers}
-          localUser={localPeerProfile}
-          onStartSession={(roomId, password, userName) =>
-            handleStartCollabSession(roomId, password, userName, true)
-          }
-          onEndSession={handleEndCollabSession}
-        />
+        {isCollabModalOpen && (
+          <LiveCollabModal
+            isOpen={isCollabModalOpen}
+            onClose={() => setIsCollabModalOpen(false)}
+            isConnected={Boolean(collabSession)}
+            currentRoomId={collabSession?.roomId || null}
+            currentRoomPassword={collabPassword}
+            peers={collabPeers}
+            localUser={localPeerProfile}
+            onStartSession={(roomId, password, userName) =>
+              handleStartCollabSession(roomId, password, userName, true)
+            }
+            onEndSession={handleEndCollabSession}
+          />
+        )}
 
         {/* Recent Projects & History Modal */}
-        <RecentProjectsModal
-          isOpen={isRecentProjectsOpen}
-          onClose={() => setIsRecentProjectsOpen(false)}
-          onOpenProject={(proj) => {
-            setItemsWithoutHistory(proj.items || []);
-            setLanguages(proj.languages && proj.languages.length > 0 ? proj.languages : ['en']);
-            setProjectName(proj.name || 'translations');
-          }}
-        />
+        {isRecentProjectsOpen && (
+          <RecentProjectsModal
+            isOpen={isRecentProjectsOpen}
+            onClose={() => setIsRecentProjectsOpen(false)}
+            onOpenProject={(proj) => {
+              setItemsWithoutHistory(proj.items || []);
+              setLanguages(proj.languages && proj.languages.length > 0 ? proj.languages : ['en']);
+              setProjectName(proj.name || 'translations');
+            }}
+          />
+        )}
 
         {/* Keyboard Shortcuts Cheat Sheet Modal */}
-        <ShortcutsModal
-          isOpen={isShortcutsOpen}
-          onClose={() => setIsShortcutsOpen(false)}
-        />
+        {isShortcutsOpen && (
+          <ShortcutsModal
+            isOpen={isShortcutsOpen}
+            onClose={() => setIsShortcutsOpen(false)}
+          />
+        )}
       </Suspense>
     </div>
   );

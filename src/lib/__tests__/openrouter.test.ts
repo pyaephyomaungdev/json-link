@@ -214,4 +214,35 @@ describe('openrouter.ts', () => {
       expect(res).toEqual({ ok: 'ตกลง', cancel: 'ยกเลิก' });
     });
   });
+
+  describe('glossary formatting in translateBatchWithOpenRouter', () => {
+    it('formats GlossaryEntry[] using formatGlossaryForPrompt instead of [object Object]', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({ 'app.title': 'JSON Link မှ ကြိုဆိုပါတယ်' }) } }],
+        }),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await translateBatchWithOpenRouter({
+        apiKey: 'sk-or-v1-test',
+        model: 'google/gemini-2.5-flash',
+        sourceLang: 'en',
+        targetLang: 'my',
+        items: [{ key: 'app.title', sourceText: 'Welcome to JSON Link', description: 'Main header' }],
+        glossary: [
+          { id: '1', term: 'JSON Link', target: 'JSON Link', doNotTranslate: true },
+        ],
+      });
+
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+      const systemPrompt = body.messages[0].content;
+      const userPrompt = JSON.parse(body.messages[1].content);
+      expect(systemPrompt).toContain('STRICT GLOSSARY ENFORCEMENT');
+      expect(systemPrompt).toContain('JSON Link');
+      expect(systemPrompt).not.toContain('[object Object]');
+      expect(userPrompt.contextNotes['app.title']).toBe('Main header');
+    });
+  });
 });

@@ -64,11 +64,14 @@ export const LinterModal: React.FC<LinterModalProps> = ({
   };
 
   const report = useMemo(() => {
+    if (!isOpen) {
+      return { totalIssues: 0, errorsCount: 0, warningsCount: 0, suggestionsCount: 0, issues: [] };
+    }
     const sourceLang = languages.includes('en') ? 'en' : languages[0] || 'en';
     return runLocalizationLinter(items, languages, sourceLang, {
       ignoreExtraVariables: effectiveIgnoreExtra,
     });
-  }, [items, languages, effectiveIgnoreExtra]);
+  }, [isOpen, items, languages, effectiveIgnoreExtra]);
 
   const filteredIssues = useMemo(() => {
     return report.issues.filter(issue => {

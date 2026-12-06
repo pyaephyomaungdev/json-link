@@ -142,6 +142,18 @@ describe('translationEngine.ts (Deep Module Interface)', () => {
       const r5 = evaluateIcuMessage(msg, { count: 5 });
       expect(r5.formattedText).toBe('5 items');
     });
+
+    it('evaluates ICU select and selectordinal expressions accurately', () => {
+      const selectMsg = '{gender, select, male{He} female{She} other{They}} liked this';
+      expect(evaluateIcuMessage(selectMsg, { gender: 'male' }).formattedText).toBe('He liked this');
+      expect(evaluateIcuMessage(selectMsg, { gender: 'unknown' }).formattedText).toBe('They liked this');
+
+      const ordinalMsg = '{pos, selectordinal, one{#st} two{#nd} few{#rd} other{#th}} place';
+      expect(evaluateIcuMessage(ordinalMsg, { pos: 1 }).formattedText).toBe('1st place');
+      expect(evaluateIcuMessage(ordinalMsg, { pos: 2 }).formattedText).toBe('2nd place');
+      expect(evaluateIcuMessage(ordinalMsg, { pos: 3 }).formattedText).toBe('3rd place');
+      expect(evaluateIcuMessage(ordinalMsg, { pos: 4 }).formattedText).toBe('4th place');
+    });
   });
 
   describe('Workspace QA Audit & Auto-Fix', () => {

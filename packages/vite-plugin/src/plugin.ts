@@ -4,8 +4,79 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JsonLinkPluginOptions, LocalesDataResponse, SaveLocalesRequest } from './types.js';
-import { readLocalesFromDisk, writeLocalesToDisk } from './fsUtils.js';
+import { readLocalesFromDisk, writeLocalesToDisk, isValidLanguageCode } from './fsUtils.js';
 import { getDashboardHtml } from './dashboardHtml.js';
+
+const MAX_BODY_BYTES = 10 * 1024 * 1024;
+
+function resolveContainedFile(baseDir: string, rawSubPath: string): { filePath: string | null; traversalAttempt: boolean } {
+  const cleanSub = rawSubPath.split('?')[0];
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(cleanSub);
+  } catch {
+    return { filePath: null, traversalAttempt: true };
+  }
+  if (decoded.includes('\0')) {
+    return { filePath: null, traversalAttempt: true };
+  }
+
+  const normalizedRel = decoded.replace(/^\/+/, '');
+  const resolvedBase = path.resolve(baseDir);
+  const candidate = path.resolve(resolvedBase, normalizedRel);
+  if (candidate !== resolvedBase && !candidate.startsWith(resolvedBase + path.sep)) {
+    return { filePath: null, traversalAttempt: true };
+  }
+
+  if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+    return { filePath: null, traversalAttempt: false };
+  }
+
+  try {
+    const baseReal = fs.realpathSync(resolvedBase);
+    const fileReal = fs.realpathSync(candidate);
+    if (!fileReal.startsWith(baseReal + path.sep)) {
+      return { filePath: null, traversalAttempt: true };
+    }
+    return { filePath: fileReal, traversalAttempt: false };
+  } catch {
+    return { filePath: null, traversalAttempt: false };
+  }
+}
+
+function isAllowedLocalWriteRequest(req: IncomingMessage): { ok: boolean; reason?: string } {
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return { ok: false, reason: 'Content-Type must be application/json' };
+  }
+
+  const secFetchSite = req.headers['sec-fetch-site'];
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return { ok: false, reason: 'Cross-site write requests are forbidden' };
+  }
+
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      const originUrl = new URL(String(origin));
+      const host = req.headers.host;
+      if (host) {
+        if (originUrl.host !== host) {
+          return { ok: false, reason: 'Cross-origin write requests are forbidden' };
+        }
+      } else {
+        const hostname = originUrl.hostname;
+        if (hostname !== 'localhost' && hostname !== '127.0.0.1' && hostname !== '::1' && hostname !== '[::1]') {
+          return { ok: false, reason: 'Cross-origin write requests are forbidden' };
+        }
+      }
+    } catch {
+      return { ok: false, reason: 'Invalid Origin header' };
+    }
+  }
+
+  return { ok: true };
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -70,15 +141,55 @@ export function jsonLink(options: JsonLinkPluginOptions = {}): Plugin {
 
         // 2. Write Locales API
         if (url === `${route}/api/locales` && req.method === 'POST') {
+          const authCheck = isAllowedLocalWriteRequest(req);
+          if (!authCheck.ok) {
+            res.statusCode = 403;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ success: false, error: authCheck.reason || 'Forbidden' }));
+            return;
+          }
+
           let body = '';
-          req.on('data', chunk => {
+          let byteCount = 0;
+          let aborted = false;
+
+          req.on('error', () => {
+            if (!aborted) {
+              aborted = true;
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ success: false, error: 'Request stream error' }));
+            }
+          });
+
+          req.on('data', (chunk: Buffer | string) => {
+            if (aborted) return;
+            const len = typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length;
+            byteCount += len;
+            if (byteCount > MAX_BODY_BYTES) {
+              aborted = true;
+              res.statusCode = 413;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ success: false, error: 'Payload too large' }));
+              req.destroy?.();
+              return;
+            }
             body += chunk;
           });
+
           req.on('end', () => {
+            if (aborted) return;
             try {
               const payload = JSON.parse(body) as SaveLocalesRequest;
-              const records = payload.records || [];
-              const languages = payload.languages || [];
+              const records = Array.isArray(payload.records) ? payload.records : [];
+              const languages = Array.isArray(payload.languages) ? payload.languages : null;
+
+              if (!languages || languages.some(l => !isValidLanguageCode(l))) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify({ success: false, error: 'Invalid languages payload' }));
+                return;
+              }
 
               const { updatedFiles } = writeLocalesToDisk(
                 resolvedLocalesDir,
@@ -120,7 +231,13 @@ export function jsonLink(options: JsonLinkPluginOptions = {}): Plugin {
           if (clientDir) {
             const htmlPath = path.join(clientDir, 'index.html');
             let html = fs.readFileSync(htmlPath, 'utf-8');
-            const devConfigScript = `<script>window.__JSONLINK_DEV_MODE__ = { isDevServer: true, route: "${route}", apiBase: "${route}/api/locales", localesDir: "${path.relative(rootDir, resolvedLocalesDir)}" };</script>`;
+            const devConfig = JSON.stringify({
+              isDevServer: true,
+              route,
+              apiBase: `${route}/api/locales`,
+              localesDir: path.relative(rootDir, resolvedLocalesDir),
+            }).replace(/</g, '\\u003c');
+            const devConfigScript = `<script>window.__JSONLINK_DEV_MODE__ = ${devConfig};</script>`;
             html = html.replace('<head>', `<head>\n    ${devConfigScript}`);
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.end(html);
@@ -136,8 +253,13 @@ export function jsonLink(options: JsonLinkPluginOptions = {}): Plugin {
         // 5. Serve client static assets (JS, CSS, icons, fonts)
         if (clientDir && url.startsWith(`${route}/`)) {
           const subPath = url.slice(`${route}/`.length);
-          const filePath = path.resolve(clientDir, subPath);
-          if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+          const { filePath, traversalAttempt } = resolveContainedFile(clientDir, subPath);
+          if (traversalAttempt) {
+            res.statusCode = 403;
+            res.end('Forbidden');
+            return;
+          }
+          if (filePath) {
             const ext = path.extname(filePath).toLowerCase();
             const mimeTypes: Record<string, string> = {
               '.js': 'application/javascript; charset=utf-8',
@@ -162,10 +284,15 @@ export function jsonLink(options: JsonLinkPluginOptions = {}): Plugin {
 
         // 6. Fallback for root-relative font requests (e.g. /fonts/noto-sans-myanmar.woff2)
         if (clientDir && url.startsWith('/fonts/')) {
-          const fontPath = path.resolve(clientDir, url.slice(1));
-          if (fs.existsSync(fontPath) && fs.statSync(fontPath).isFile()) {
+          const { filePath, traversalAttempt } = resolveContainedFile(clientDir, url.slice(1));
+          if (traversalAttempt) {
+            res.statusCode = 403;
+            res.end('Forbidden');
+            return;
+          }
+          if (filePath) {
             res.setHeader('Content-Type', 'font/woff2');
-            fs.createReadStream(fontPath).pipe(res);
+            fs.createReadStream(filePath).pipe(res);
             return;
           }
         }

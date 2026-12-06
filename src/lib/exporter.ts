@@ -90,10 +90,8 @@ export function exportToCsv(
   const escapeCsvValue = (val: string): string => {
     if (val === undefined || val === null) return '""';
     const str = String(val);
-    if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return `"${str}"`;
+    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
   };
 
   const csvRows: string[] = [];
@@ -149,7 +147,8 @@ export async function exportToJsonZip(
   for (const lang of languages) {
     const jsonData = generateLanguageJsonData(items, lang, options.nested);
     const jsonStr = JSON.stringify(jsonData, null, options.indent);
-    zip.file(`${lang}.json`, jsonStr);
+    const safeLang = lang.replace(/\.\./g, '_').replace(/[^a-zA-Z0-9_-]/g, '_') || 'locale';
+    zip.file(`${safeLang}.json`, jsonStr);
   }
 
   const content = await zip.generateAsync({ type: 'blob' });
@@ -245,7 +244,8 @@ export async function exportToYamlZip(
   for (const lang of languages) {
     const data = generateLanguageJsonData(items, lang, options.nested);
     const yamlStr = objectToYaml(data);
-    zip.file(`${lang}.yaml`, yamlStr);
+    const safeLang = lang.replace(/\.\./g, '_').replace(/[^a-zA-Z0-9_-]/g, '_') || 'locale';
+    zip.file(`${safeLang}.yaml`, yamlStr);
   }
 
   const content = await zip.generateAsync({ type: 'blob' });
@@ -296,7 +296,8 @@ export async function exportToAndroidXmlZip(
 
   for (const lang of languages) {
     // Android folder naming: default language (e.g. en) goes to "values", others go to "values-<lang>"
-    const folderName = lang.toLowerCase() === 'en' ? 'values' : `values-${lang.toLowerCase()}`;
+    const safeLang = lang.toLowerCase().replace(/\.\./g, '_').replace(/[^a-z0-9_-]/g, '_') || 'locale';
+    const folderName = safeLang === 'en' ? 'values' : `values-${safeLang}`;
     const xml = generateAndroidXml(items, lang);
     zip.file(`${folderName}/strings.xml`, xml);
   }
@@ -339,7 +340,8 @@ export async function exportToIosStringsZip(
   const zip = await createZip();
 
   for (const lang of languages) {
-    const folderName = `${lang.toLowerCase()}.lproj`;
+    const safeLang = lang.toLowerCase().replace(/\.\./g, '_').replace(/[^a-z0-9_-]/g, '_') || 'locale';
+    const folderName = `${safeLang}.lproj`;
     const content = generateIosStrings(items, lang);
     zip.file(`${folderName}/Localizable.strings`, content);
   }
@@ -404,7 +406,7 @@ export function generateXliff(
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">
-  <file source-language="${sourceLang}" target-language="${targetLang}" datatype="plaintext" original="messages">
+  <file source-language="${escapeXml(sourceLang)}" target-language="${escapeXml(targetLang)}" datatype="plaintext" original="messages">
     <body>
 ${units}
     </body>
@@ -441,7 +443,8 @@ export async function exportToXliffZip(
 
   for (const lang of langsToExport) {
     const content = generateXliff(items, lang, sourceLang);
-    zip.file(`messages_${lang}.xlf`, content);
+    const safeLang = lang.replace(/\.\./g, '_').replace(/[^a-zA-Z0-9_-]/g, '_') || 'locale';
+    zip.file(`messages_${safeLang}.xlf`, content);
   }
 
   const blob = await zip.generateAsync({ type: 'blob' });
@@ -465,15 +468,20 @@ msgstr ""
 "MIME-Version: 1.0\\n"
 "Content-Type: text/plain; charset=UTF-8\\n"
 "Content-Transfer-Encoding: 8bit\\n"
-"Language: ${targetLang}\\n"
+"Language: ${escapePo(targetLang)}\\n"
 
 `;
 
   const body = items
     .filter(item => item.key && item.key.trim())
     .map(item => {
-      const comment = item.description ? `#. ${item.description}\n` : '';
-      const keyRef = `#: ${item.key}\n`;
+      const comment = item.description
+        ? item.description
+            .split(/\r?\n/)
+            .map(line => `#. ${line}`)
+            .join('\n') + '\n'
+        : '';
+      const keyRef = `#: ${item.key.replace(/[\r\n]+/g, ' ')}\n`;
       const srcText = item[sourceLang] || item.key;
       const trgText = item[targetLang] || '';
       return `${comment}${keyRef}msgid "${escapePo(srcText)}"\nmsgstr "${escapePo(trgText)}"\n`;
@@ -511,7 +519,8 @@ export async function exportToPoZip(
 
   for (const lang of langsToExport) {
     const content = generatePo(items, lang, sourceLang);
-    zip.file(`${lang}.po`, content);
+    const safeLang = lang.replace(/\.\./g, '_').replace(/[^a-zA-Z0-9_-]/g, '_') || 'locale';
+    zip.file(`${safeLang}.po`, content);
   }
 
   const blob = await zip.generateAsync({ type: 'blob' });
@@ -530,7 +539,7 @@ export async function exportToArbZip(
 
   for (const lang of languages) {
     const data = generateArbData(items, lang);
-    const cleanLang = lang.replace('-', '_');
+    const cleanLang = lang.replace('-', '_').replace(/\.\./g, '_').replace(/[^a-zA-Z0-9_]/g, '_') || 'locale';
     zip.file(`app_${cleanLang}.arb`, JSON.stringify(data, null, 2));
   }
 

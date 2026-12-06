@@ -31,6 +31,12 @@ describe('LandingPage', () => {
     expect(screen.getByRole('button', { name: /Try with sample data/i })).not.toBeNull();
     expect(screen.getByRole('button', { name: /Open my locale files/i })).not.toBeNull();
     expect(screen.getByRole('button', { name: /Start an empty sheet/i })).not.toBeNull();
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput.accept).toContain('.xlf');
+    expect(fileInput.accept).toContain('.po');
+    expect(screen.getByText(/XLIFF \(\.xlf \/ \.xliff\)/i)).not.toBeNull();
+    expect(screen.getByText(/GNU gettext \(\.po \/ \.pot\)/i)).not.toBeNull();
   });
 
   it('calls onStartEmptySheet when the empty sheet link is clicked', () => {

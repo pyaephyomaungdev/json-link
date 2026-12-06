@@ -30,7 +30,7 @@ import {
   CollabPeerUser,
   getStoredTurnServers,
   saveStoredTurnServers,
-} from '@/lib/collaboration';
+} from '@/lib/collabMeta';
 
 interface LiveCollabModalProps {
   isOpen: boolean;

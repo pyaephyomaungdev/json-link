@@ -288,7 +288,10 @@ export function parseJsonFileWithReport(
 
   // Check if root keys are language codes like "en", "my", "fr", "es", "zh", "ja", "th"
   const potentialLangCodes = keys.filter(k => /^[a-z]{2}(-[A-Z]{2})?$/i.test(k));
-  const isMultiLangRoot = potentialLangCodes.length >= 2 && potentialLangCodes.length === keys.length;
+  const isMultiLangRoot =
+    potentialLangCodes.length >= 2 &&
+    potentialLangCodes.length === keys.length &&
+    keys.every(k => typeof parsed[k] === 'object' && parsed[k] !== null && !Array.isArray(parsed[k]));
 
   const data: { [langCode: string]: Record<string, string> } = {};
   const sourcesByLang: { [langCode: string]: Record<string, KeyCollisionEntry[]> } = {};
@@ -609,6 +612,14 @@ export function parseAndroidXml(
  * Parses iOS Localizable.strings content into { [langCode]: { key: value } }
  * Matches "key" = "value";
  */
+function unescapeQuotedString(s: string): string {
+  return s.replace(/\\([\\"nt])/g, (_, ch: string) => {
+    if (ch === 'n') return '\n';
+    if (ch === 't') return '\t';
+    return ch;
+  });
+}
+
 export function parseIosStrings(
   content: string,
   filename: string
@@ -622,8 +633,8 @@ export function parseIosStrings(
   const regex = /"([^"\\]*(?:\\.[^"\\]*)*)"\s*=\s*"([^"\\]*(?:\\.[^"\\]*)*)"\s*;/g;
   let match;
   while ((match = regex.exec(cleanContent)) !== null) {
-    const key = match[1].replace(/\\"/g, '"').replace(/\\n/g, '\n').replace(/\\\\/g, '\\');
-    const val = match[2].replace(/\\"/g, '"').replace(/\\n/g, '\n').replace(/\\\\/g, '\\');
+    const key = unescapeQuotedString(match[1]);
+    const val = unescapeQuotedString(match[2]);
     result[key] = val;
   }
 
@@ -934,12 +945,7 @@ export function parsePoFile(
   let pendingKeyRef = "";
   let isKeyFromRef = false;
 
-  const unescapePo = (s: string) =>
-    s
-      .replace(/\\"/g, "\"")
-      .replace(/\\n/g, "\n")
-      .replace(/\\t/g, "\t")
-      .replace(/\\\\/g, "\\");
+  const unescapePo = (s: string) => unescapeQuotedString(s);
 
   const flush = () => {
     if (currentKey && currentKey.trim()) {

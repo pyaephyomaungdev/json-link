@@ -771,6 +771,22 @@ msgstr "ပရောဂျက်သိမ်းရန်"
       expect(result).toHaveProperty('my');
       expect(result.my['Save Project']).toBe('ပရောဂျက်သိမ်းရန်');
     });
+
+    it('preserves literal backslashes before n/t/quote in .strings and .po files', () => {
+      const strings = '"win.path" = "C:\\\\new\\\\tab";\n';
+      expect(parseIosStrings(strings, 'en.strings').en['win.path']).toBe('C:\\new\\tab');
+
+      const po = '#: win.path\nmsgid "Path"\nmsgstr "C:\\\\new\\\\tab"\n';
+      expect(parsePoFile(po, 'en.po').en['win.path']).toBe('C:\\new\\tab');
+    });
+  });
+
+  describe('2-letter flat JSON key preservation', () => {
+    it('does not misclassify flat JSON with 2-letter keys as multi-language root', () => {
+      const flat = JSON.stringify({ ok: 'OK', no: 'No', id: 'ID' });
+      const res = parseJsonFile(flat, 'en.json');
+      expect(res.en).toEqual({ ok: 'OK', no: 'No', id: 'ID' });
+    });
   });
 });
 

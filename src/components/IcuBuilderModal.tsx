@@ -35,6 +35,85 @@ interface SelectClause {
   text: string;
 }
 
+const DEFAULT_PLURAL_CLAUSES: PluralClause[] = [
+  { category: '=0', text: 'no items' },
+  { category: 'one', text: '1 item' },
+  { category: 'other', text: '# items' },
+];
+
+const DEFAULT_SELECT_CLAUSES: SelectClause[] = [
+  { caseValue: 'female', text: 'She liked your post.' },
+  { caseValue: 'male', text: 'He liked your post.' },
+  { caseValue: 'other', text: 'They liked your post.' },
+];
+
+function parseInitialIcu(value: string): {
+  mode: IcuMode;
+  varName: string;
+  prefixText: string;
+  suffixText: string;
+  clauses: Array<{ key: string; text: string }>;
+} | null {
+  if (!value) return null;
+  const markerMatch = /\{([a-zA-Z0-9_-]+),\s*(plural|select),/i.exec(value);
+  if (!markerMatch) return null;
+
+  const startIndex = markerMatch.index;
+  let depth = 0;
+  let endIndex = -1;
+  for (let i = startIndex; i < value.length; i++) {
+    if (value[i] === '{') depth++;
+    else if (value[i] === '}') {
+      depth--;
+      if (depth === 0) {
+        endIndex = i;
+        break;
+      }
+    }
+  }
+  if (endIndex === -1) return null;
+
+  const rawBranches = value.slice(startIndex + markerMatch[0].length, endIndex);
+  const clauses: Array<{ key: string; text: string }> = [];
+  let i = 0;
+  while (i < rawBranches.length) {
+    while (i < rawBranches.length && /\s/.test(rawBranches[i])) i++;
+    if (i >= rawBranches.length) break;
+    const keyStart = i;
+    while (i < rawBranches.length && !/[\s{]/.test(rawBranches[i])) i++;
+    const key = rawBranches.slice(keyStart, i).trim();
+    while (i < rawBranches.length && /\s/.test(rawBranches[i])) i++;
+    if (!key || rawBranches[i] !== '{') {
+      i++;
+      continue;
+    }
+    let bDepth = 0;
+    const bodyStart = i + 1;
+    while (i < rawBranches.length) {
+      if (rawBranches[i] === '{') bDepth++;
+      else if (rawBranches[i] === '}') {
+        bDepth--;
+        if (bDepth === 0) {
+          clauses.push({ key, text: rawBranches.slice(bodyStart, i) });
+          i++;
+          break;
+        }
+      }
+      i++;
+    }
+  }
+
+  if (clauses.length === 0) return null;
+
+  return {
+    mode: markerMatch[2].toLowerCase() === 'select' ? 'select' : 'plural',
+    varName: markerMatch[1],
+    prefixText: value.slice(0, startIndex),
+    suffixText: value.slice(endIndex + 1),
+    clauses,
+  };
+}
+
 export const IcuBuilderModal: React.FC<IcuBuilderModalProps> = ({
   isOpen,
   onClose,
@@ -50,33 +129,47 @@ export const IcuBuilderModal: React.FC<IcuBuilderModalProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
 
   // Plural clauses
-  const [pluralClauses, setPluralClauses] = useState<PluralClause[]>([
-    { category: '=0', text: 'no items' },
-    { category: 'one', text: '1 item' },
-    { category: 'other', text: '# items' },
-  ]);
+  const [pluralClauses, setPluralClauses] = useState<PluralClause[]>(DEFAULT_PLURAL_CLAUSES);
 
   // Select clauses
-  const [selectClauses, setSelectClauses] = useState<SelectClause[]>([
-    { caseValue: 'female', text: 'She liked your post.' },
-    { caseValue: 'male', text: 'He liked your post.' },
-    { caseValue: 'other', text: 'They liked your post.' },
-  ]);
+  const [selectClauses, setSelectClauses] = useState<SelectClause[]>(DEFAULT_SELECT_CLAUSES);
 
   // Sandbox test value
   const [testNumber, setTestNumber] = useState<number>(0);
   const [testChoice, setTestChoice] = useState<string>('female');
 
-  // Reset or initialize state
+  // Reset or hydrate state from initialValue
   useEffect(() => {
-    if (isOpen) {
-      if (initialValue && initialValue.includes('select')) {
-        setMode('select');
-        setVarName('gender');
+    if (!isOpen) return;
+    const parsed = parseInitialIcu(initialValue);
+    if (parsed) {
+      setMode(parsed.mode);
+      setVarName(parsed.varName);
+      setPrefixText(parsed.prefixText);
+      setSuffixText(parsed.suffixText);
+      if (parsed.mode === 'select') {
+        const mapped = parsed.clauses.map(c => ({ caseValue: c.key, text: c.text }));
+        setSelectClauses(mapped);
+        const firstNonOther = mapped.find(c => c.caseValue !== 'other') || mapped[0];
+        if (firstNonOther) setTestChoice(firstNonOther.caseValue);
       } else {
-        setMode('plural');
-        setVarName('count');
+        setPluralClauses(parsed.clauses.map(c => ({ category: c.key, text: c.text })));
       }
+      return;
+    }
+
+    setPrefixText('');
+    setSuffixText('');
+    setPluralClauses(DEFAULT_PLURAL_CLAUSES);
+    setSelectClauses(DEFAULT_SELECT_CLAUSES);
+    if (initialValue && initialValue.includes('select')) {
+      setMode('select');
+      setVarName('gender');
+      setTestChoice('female');
+    } else {
+      setMode('plural');
+      setVarName('count');
+      setTestNumber(0);
     }
   }, [isOpen, initialValue]);
 

@@ -58,6 +58,7 @@ import {
   translateBatchWithOpenRouter,
   estimateBatchTokenCost,
   getLanguageDisplayName,
+  isFatalApiError,
 } from '@/lib/openrouter';
 import { GlossaryModal } from './GlossaryModal';
 import { getStoredGlossary } from '@/lib/glossary';
@@ -192,19 +193,22 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
 
   // Batch translation counts
   const missingCount = useMemo(() => {
+    if (!isOpen) return 0;
     let total = 0;
     for (const tL of targetLangsList) {
       total += items.filter(i => (i[sourceLang] || '').trim() && !(i[tL] || '').trim()).length;
     }
     return total;
-  }, [items, sourceLang, targetLangsList]);
+  }, [isOpen, items, sourceLang, targetLangsList]);
 
   const allWithSourceCount = useMemo(() => {
+    if (!isOpen) return 0;
     return items.filter(i => (i[sourceLang] || '').trim()).length;
-  }, [items, sourceLang]);
+  }, [isOpen, items, sourceLang]);
 
   // Total cells to translate across selected target languages
   const totalCellsToTranslate = useMemo(() => {
+    if (!isOpen) return 0;
     if (activeTargetKey) {
       if (!singleTargetItem) return 0;
       const hasSource = !!(singleTargetItem[sourceLang] || '').trim();
@@ -223,10 +227,11 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
       }
     }
     return total;
-  }, [items, targetLangsList, sourceLang, scope, activeTargetKey, singleTargetItem, activeTargetKeys]);
+  }, [isOpen, items, targetLangsList, sourceLang, scope, activeTargetKey, singleTargetItem, activeTargetKeys]);
 
   // Keys that qualify for translation
   const eligibleItems = useMemo(() => {
+    if (!isOpen) return [];
     if (activeTargetKey) {
       if (!singleTargetItem) return [];
       const hasSource = !!(singleTargetItem[sourceLang] || '').trim();
@@ -246,10 +251,10 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
 
       return true;
     });
-  }, [items, activeTargetKey, singleTargetItem, sourceLang, targetLangsList, scope, activeTargetKeys]);
+  }, [isOpen, items, activeTargetKey, singleTargetItem, sourceLang, targetLangsList, scope, activeTargetKeys]);
 
   const tokenCostEstimate = useMemo(() => {
-    if (eligibleItems.length === 0) return null;
+    if (!isOpen || eligibleItems.length === 0) return null;
     const requestItems = eligibleItems.map(item => ({
       key: item.key,
       sourceText: item[sourceLang] || '',
@@ -257,7 +262,7 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
     }));
     const currentModelObj = allModels.find(m => m.id === selectedModel);
     return estimateBatchTokenCost(requestItems, currentModelObj);
-  }, [eligibleItems, sourceLang, allModels, selectedModel]);
+  }, [isOpen, eligibleItems, sourceLang, allModels, selectedModel]);
 
   const handleSaveKey = (newKey: string) => {
     setApiKey(newKey);
@@ -328,6 +333,8 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
 
     let completedTotal = 0;
     let anySuccess = false;
+    let lastErrorMessage: string | null = null;
+    const glossary = getStoredGlossary();
 
     try {
       for (const currentTargetLang of targetLangsList) {
@@ -353,6 +360,7 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
           const reqItems = chunk.map(it => ({
             key: it.key,
             sourceText: it[sourceLang] || '',
+            description: it.description,
           }));
 
           let translationsMap: Record<string, string> = {};
@@ -364,8 +372,13 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
               sourceLang,
               targetLang: currentTargetLang,
               items: reqItems,
+              glossary,
             });
           } catch (batchErr: any) {
+            if (isFatalApiError(batchErr)) {
+              throw batchErr;
+            }
+            lastErrorMessage = batchErr?.message || 'Batch translation failed.';
             console.warn('Batch chunk failed, falling back to item-by-item recovery...', batchErr);
             for (const singleItem of reqItems) {
               if (isAbortedRef.current) break;
@@ -376,9 +389,14 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
                   sourceLang,
                   targetLang: currentTargetLang,
                   items: [singleItem],
+                  glossary,
                 });
                 Object.assign(translationsMap, singleResult);
-              } catch (singleErr) {
+              } catch (singleErr: any) {
+                if (isFatalApiError(singleErr)) {
+                  throw singleErr;
+                }
+                lastErrorMessage = singleErr?.message || lastErrorMessage;
                 console.warn('Failed translation for key:', singleItem.key, singleErr);
               }
             }
@@ -408,6 +426,11 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
 
       if (anySuccess) {
         onApplyTranslations(workingItems);
+      }
+
+      if (!anySuccess && !isAbortedRef.current && lastErrorMessage) {
+        setTranslationError(lastErrorMessage);
+        return;
       }
 
       if (!isAbortedRef.current) {

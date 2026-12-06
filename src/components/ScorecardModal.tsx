@@ -76,6 +76,9 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
 
   // Compute language health
   const { langStats, overallPercentage, allIssues, totalMissingKeys } = useMemo(() => {
+    if (!isOpen) {
+      return { langStats: [], overallPercentage: 0, allIssues: [], totalMissingKeys: 0 };
+    }
     const totalKeys = items.length;
     let sumPercentages = 0;
     let missingSum = 0;
@@ -140,7 +143,7 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
       allIssues: issues,
       totalMissingKeys: missingSum,
     };
-  }, [items, languages, sourceLanguage, effectiveIgnoreExtra]);
+  }, [isOpen, items, languages, sourceLanguage, effectiveIgnoreExtra]);
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
