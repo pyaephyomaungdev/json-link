@@ -22,10 +22,13 @@ describe('ChangelogPage', () => {
     render(<ChangelogPage {...defaultProps} />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Changelog' })).not.toBeNull();
-    expect(screen.getAllByText('Unreleased').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('v1.2.0').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('2026-12-06')).not.toBeNull();
+    expect(screen.queryByText('Unreleased')).toBeNull();
     expect(screen.getByRole('link', { name: '@JonathanOwenTJ' })).not.toBeNull();
     expect(screen.getByRole('link', { name: '@chcbz' })).not.toBeNull();
+    // Nested inline code inside bold heading renders as <code> without literal backticks
+    expect(screen.queryByText(/`npm audit`/)).toBeNull();
   });
 
   it('filters entries by category when clicking a category pill', () => {

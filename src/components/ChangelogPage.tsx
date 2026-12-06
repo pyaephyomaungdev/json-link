@@ -66,7 +66,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
             rel="noopener noreferrer"
             className="text-primary hover:underline underline-offset-4 font-medium"
           >
-            {linkMatch[1]}
+            {renderInlineMarkdown(linkMatch[1])}
           </a>
         );
       } else {
@@ -75,14 +75,14 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
     } else if (token.startsWith('**') && token.endsWith('**')) {
       tokens.push(
         <strong key={keyIdx++} className="font-semibold text-foreground">
-          {token.slice(2, -2)}
+          {renderInlineMarkdown(token.slice(2, -2))}
         </strong>
       );
     } else if (token.startsWith('`') && token.endsWith('`')) {
       tokens.push(
         <code
           key={keyIdx++}
-          className="px-1.5 py-0.5 rounded bg-muted border border-border/70 font-mono text-[11px] text-foreground"
+          className="px-1.5 py-[1px] rounded bg-muted/90 border border-border/70 font-mono text-[11px] text-foreground align-baseline"
         >
           {token.slice(1, -1)}
         </code>
@@ -338,25 +338,25 @@ export function ChangelogPage({
                             </span>
                           </div>
 
-                          <ul className="space-y-2 text-xs sm:text-[13px] text-muted-foreground leading-relaxed pl-1">
+                          <ul className="space-y-3 text-xs sm:text-[13px] text-muted-foreground leading-[1.9] pl-1">
                             {section.items.map((item, idx) => (
-                              <li key={idx} className="space-y-1.5">
-                                <div className="flex items-start gap-2">
+                              <li key={idx} className="space-y-2">
+                                <div className="flex items-start gap-2.5">
                                   <span
                                     aria-hidden="true"
-                                    className="mt-2 size-1.5 rounded-full bg-primary/60 shrink-0"
+                                    className="mt-[9px] size-1.5 rounded-full bg-primary/60 shrink-0"
                                   />
                                   <div className="min-w-0 flex-1">
                                     {renderInlineMarkdown(item.text)}
                                   </div>
                                 </div>
                                 {item.subItems.length > 0 && (
-                                  <ul className="pl-5 space-y-1 text-xs text-muted-foreground/90">
+                                  <ul className="pl-5 space-y-2 text-xs text-muted-foreground/90 leading-[1.85]">
                                     {item.subItems.map((sub, subIdx) => (
                                       <li key={subIdx} className="flex items-start gap-2">
                                         <span
                                           aria-hidden="true"
-                                          className="mt-2 size-1 rounded-full bg-muted-foreground/50 shrink-0"
+                                          className="mt-[8px] size-1 rounded-full bg-muted-foreground/50 shrink-0"
                                         />
                                         <div className="min-w-0 flex-1">
                                           {renderInlineMarkdown(sub)}
