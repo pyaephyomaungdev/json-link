@@ -17,6 +17,7 @@ import type { DiffResult } from '@/components/DiffMergeModal';
 // Code-split secondary pages
 const DocsPage = lazy(() => import('@/components/DocsPage').then(m => ({ default: m.DocsPage })));
 const AboutPage = lazy(() => import('@/components/AboutPage').then(m => ({ default: m.AboutPage })));
+const ChangelogPage = lazy(() => import('@/components/ChangelogPage').then(m => ({ default: m.ChangelogPage })));
 const LegalPage = lazy(() => import('@/components/LegalPage').then(m => ({ default: m.LegalPage })));
 const NotFoundPage = lazy(() => import('@/components/NotFoundPage').then(m => ({ default: m.NotFoundPage })));
 const LandingPage = lazy(() => import('@/components/LandingPage').then(m => ({ default: m.LandingPage })));
@@ -845,7 +846,7 @@ export function App() {
   };
 
   // Helper to determine the logical route from the URL pathname
-  type AppRoute = 'app' | 'about' | 'docs' | 'privacy' | 'terms' | 'cookies' | 'not-found';
+  type AppRoute = 'app' | 'about' | 'docs' | 'changelog' | 'privacy' | 'terms' | 'cookies' | 'not-found';
   const resolveRouteFromPath = (pathname: string): AppRoute => {
     const devBase = getDevBase();
     let path = pathname.replace(/\/+$/, '');
@@ -854,6 +855,7 @@ export function App() {
     }
     if (path === '/about') return 'about';
     if (path === '/docs') return 'docs';
+    if (path === '/changelog') return 'changelog';
     if (path === '/privacy') return 'privacy';
     if (path === '/terms') return 'terms';
     if (path === '/cookies') return 'cookies';
@@ -907,6 +909,24 @@ export function App() {
   };
 
   const closeDocs = () => {
+    const devBase = getDevBase();
+    const target = devBase ? `${devBase}/` : '/';
+    if (window.location.pathname !== target) {
+      window.history.pushState({}, '', target);
+    }
+    setRoute('app');
+  };
+
+  const openChangelog = () => {
+    const devBase = getDevBase();
+    const target = devBase ? `${devBase}/changelog` : '/changelog';
+    if (window.location.pathname !== target) {
+      window.history.pushState({}, '', target);
+    }
+    setRoute('changelog');
+  };
+
+  const closeChangelog = () => {
     const devBase = getDevBase();
     const target = devBase ? `${devBase}/` : '/';
     if (window.location.pathname !== target) {
@@ -2025,6 +2045,14 @@ export function App() {
         icon: <BookOpen className="size-3.5" />,
         action: openDocs,
       },
+      {
+        id: 'changelog',
+        category: 'Help',
+        title: 'Changelog & Release Notes',
+        description: 'View version history, new features, and security updates',
+        icon: <Clock className="size-3.5" />,
+        action: openChangelog,
+      },
       ...(!isDevMode
         ? [
             {
@@ -2057,6 +2085,23 @@ export function App() {
           isDark={isDark}
           onToggleTheme={toggleTheme}
           onOpenDocs={openDocs}
+          onOpenChangelog={openChangelog}
+          onOpenLegal={openLegal}
+        />
+      </Suspense>
+    );
+  }
+
+  // Dedicated Changelog page route (/changelog)
+  if (route === 'changelog') {
+    return (
+      <Suspense fallback={<PageLoadingFallback isDark={isDark} />}>
+        <ChangelogPage
+          onBack={closeChangelog}
+          isDark={isDark}
+          onToggleTheme={toggleTheme}
+          onOpenDocs={openDocs}
+          onOpenAbout={!isDevMode ? openAbout : undefined}
           onOpenLegal={openLegal}
         />
       </Suspense>
@@ -2339,6 +2384,7 @@ export function App() {
             onDirectFiles={handleDirectFiles}
             onOpenAbout={openAbout}
             onOpenDocs={openDocs}
+            onOpenChangelog={openChangelog}
             onOpenLegal={openLegal}
             isDark={isDark}
             onToggleTheme={toggleTheme}

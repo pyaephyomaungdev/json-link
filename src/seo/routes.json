@@ -32,6 +32,16 @@
       "robots": "index, follow"
     },
     {
+      "id": "changelog",
+      "path": "/changelog",
+      "output": "changelog.html",
+      "title": "Changelog — JSON Link",
+      "description": "Release history, community-suggested improvements, and security updates for the JSON Link translation spreadsheet, Vite plugin, and MCP server.",
+      "h1": "Changelog",
+      "lede": "Release history, community-suggested improvements, and security updates for JSON Link.",
+      "robots": "index, follow"
+    },
+    {
       "id": "privacy",
       "path": "/privacy",
       "output": "privacy.html",

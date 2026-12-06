@@ -180,6 +180,7 @@ interface LandingPageProps {
   onDirectFiles: (files: FileList | File[]) => void;
   onOpenAbout: () => void;
   onOpenDocs: () => void;
+  onOpenChangelog?: () => void;
   onOpenLegal?: (tab: 'privacy' | 'terms' | 'cookies') => void;
   isDark: boolean;
   onToggleTheme?: () => void;
@@ -194,6 +195,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onDirectFiles,
   onOpenAbout,
   onOpenDocs,
+  onOpenChangelog,
   onOpenLegal,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
@@ -724,6 +726,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="hover:text-foreground transition-colors cursor-pointer"
               >
                 Documentation
+              </a>
+              <a
+                href="/changelog"
+                onClick={(e) => onSameTabLinkClick(e, () => onOpenChangelog?.())}
+                className="hover:text-foreground transition-colors cursor-pointer"
+              >
+                Changelog
               </a>
               <a
                 href="/privacy"

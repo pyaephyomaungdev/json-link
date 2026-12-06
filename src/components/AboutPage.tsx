@@ -36,6 +36,7 @@ interface AboutPageProps {
   isDark: boolean;
   onToggleTheme: () => void;
   onOpenDocs?: () => void;
+  onOpenChangelog?: () => void;
   onOpenLegal?: (tab: 'privacy' | 'terms' | 'cookies') => void;
 }
 
@@ -159,7 +160,7 @@ const developerFeatures = [
   },
 ];
 
-export function AboutPage({ onBack, isDark, onToggleTheme, onOpenDocs, onOpenLegal }: AboutPageProps) {
+export function AboutPage({ onBack, isDark, onToggleTheme, onOpenDocs, onOpenChangelog, onOpenLegal }: AboutPageProps) {
   // Esc key returns to the workspace
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -471,6 +472,21 @@ export function AboutPage({ onBack, isDark, onToggleTheme, onOpenDocs, onOpenLeg
               </a>
             </div>
             <div className="flex flex-wrap items-center gap-3">
+              {onOpenChangelog && (
+                <>
+                  <a
+                    href="/changelog"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onOpenChangelog();
+                    }}
+                    className="hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    Changelog
+                  </a>
+                  <span>·</span>
+                </>
+              )}
               <a
                 href="/privacy"
                 onClick={(e) => {

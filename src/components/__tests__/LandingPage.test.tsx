@@ -15,6 +15,7 @@ describe('LandingPage', () => {
     onDirectFiles: vi.fn(),
     onOpenAbout: vi.fn(),
     onOpenDocs: vi.fn(),
+    onOpenChangelog: vi.fn(),
     isDark: false,
     onToggleTheme: vi.fn(),
   };
@@ -70,5 +71,10 @@ describe('LandingPage', () => {
     expect(aboutLink.getAttribute('href')).toBe('/about');
     fireEvent.click(aboutLink);
     expect(baseProps.onOpenAbout).toHaveBeenCalledTimes(1);
+
+    const changelogLink = screen.getByRole('link', { name: /Changelog/i });
+    expect(changelogLink.getAttribute('href')).toBe('/changelog');
+    fireEvent.click(changelogLink);
+    expect(baseProps.onOpenChangelog).toHaveBeenCalledTimes(1);
   });
 });

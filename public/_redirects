@@ -3,11 +3,13 @@
 /.well-known/*    /.well-known/:splat    200
 /about/    /about    301
 /docs/     /docs     301
+/changelog/ /changelog 301
 /privacy/  /privacy  301
 /terms/    /terms    301
 /cookies/  /cookies  301
 /about     /about.html    200
 /docs      /docs.html     200
+/changelog /changelog.html 200
 /privacy   /privacy.html  200
 /terms     /terms.html    200
 /cookies   /cookies.html  200
