@@ -80,41 +80,18 @@
 
   <link rel="preload" href="/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/noto-sans-myanmar.woff2" as="font" type="font/woff2" crossorigin>
-  <!-- Critical hero paint. Self-hosted faces load from the stylesheet with font-display: swap. -->
+  <!-- Theme anti-flash background. Self-hosted faces load from the stylesheet with font-display: swap. -->
   <style>
     html, body { margin: 0; }
     body { background: #f8fafc; color: #0f172a; }
     html.dark body { background: #0b1220; color: #f8fafc; }
-    .seo-hero {
-      box-sizing: border-box;
-      max-width: 46rem;
-      margin: 0 auto;
-      padding: 4.5rem 1.25rem 1rem;
-      text-align: center;
-      font-family: 'IBM Plex Sans', 'Noto Sans Myanmar', ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    }
-    .seo-hero h1 {
-      margin: 0;
-      font-size: clamp(2rem, 6vw, 3.5rem);
-      line-height: 1.08;
-      font-weight: 800;
-      letter-spacing: -0.03em;
-    }
-    .seo-hero p {
-      margin: 1rem auto 0;
-      max-width: 40rem;
-      font-size: 1.0625rem;
-      line-height: 1.6;
-      color: #475569;
-    }
-    html.dark .seo-hero p { color: #94a3b8; }
   </style>
   <!-- Theme pre-loader. External so script-src can stay 'self' (no unsafe-inline). -->
   <script src="/theme-init.js"></script>
 </head>
 
 <body class="min-h-screen bg-background text-foreground antialiased selection:bg-primary/20">
-  <div id="root"><main class="seo-hero"><h1>Translate your app without breaking it.</h1><p>Open JSON, Flutter ARB, Android XML, iOS .strings, Excel or CSV in one spreadsheet. Placeholders like {count} and %1$s stay locked as chips, and the linter flags translations, including AI, that drop them. Runs in your browser; your files never leave it.</p></main></div>
+  <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 

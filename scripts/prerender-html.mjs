@@ -113,10 +113,6 @@ function jsonLdFor(route) {
   return `<script type="application/ld+json">\n    ${JSON.stringify(page)}\n    </script>`;
 }
 
-function fallbackMarkup(route) {
-  return `<main class="seo-hero"><h1>${escapeText(route.h1)}</h1><p>${escapeText(route.lede)}</p></main>`;
-}
-
 export function absolutizeAssetUrls(html) {
   return html.replaceAll('src="./', 'src="/').replaceAll('href="./', 'href="/');
 }
@@ -138,7 +134,7 @@ export function renderRouteHtml(html, route, options = {}) {
   next = replaceOnce(
     next,
     /<div id="root">[\s\S]*?<\/div>/,
-    `<div id="root">${fallbackMarkup(route)}</div>`,
+    '<div id="root"></div>',
     '#root',
   );
   if (options.absolutize) next = absolutizeAssetUrls(next);
