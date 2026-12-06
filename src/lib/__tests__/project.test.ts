@@ -3,12 +3,18 @@ import {
   parseProjectFile,
   saveLocalDraft,
   loadLocalDraft,
+  loadLocalDraftAsync,
+  pickNewerDraft,
   clearLocalDraft,
   buildProjectFileContent,
   isProjectFileEncrypted,
   decryptProjectFile,
+  recordRecentProject,
+  listRecentProjects,
+  deleteRecentProject,
+  clearRecentProjects,
 } from '../project';
-import { TranslationItem } from '@/types';
+import { TranslationItem, JsonLinkProject } from '@/types';
 
 describe('project.ts', () => {
   describe('parseProjectFile', () => {
@@ -111,6 +117,73 @@ describe('project.ts', () => {
       expect(loaded?.items).toEqual([]);
       expect(loaded?.languages).toEqual(['en']);
     });
+
+    it('clears the stale localStorage blob when quota is exceeded', () => {
+      mockStorage['jsonlink_current_project'] = JSON.stringify({
+        format: 'jsonlink',
+        version: '1.0.0',
+        name: 'stale',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        languages: ['en'],
+        items: [{ key: 'old', en: 'Old' }],
+      });
+
+      vi.stubGlobal('localStorage', {
+        getItem: vi.fn((key: string) => mockStorage[key] || null),
+        setItem: vi.fn(() => {
+          throw new Error('QuotaExceededError');
+        }),
+        removeItem: vi.fn((key: string) => {
+          delete mockStorage[key];
+        }),
+      });
+
+      saveLocalDraft('fresh', [{ key: 'new', en: 'New' }], ['en']);
+      expect(localStorage.removeItem).toHaveBeenCalledWith('jsonlink_current_project');
+      expect(mockStorage['jsonlink_current_project']).toBeUndefined();
+    });
+  });
+
+  describe('pickNewerDraft', () => {
+    const older: JsonLinkProject = {
+      format: 'jsonlink',
+      version: '1.0.0',
+      name: 'stale',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      languages: ['en'],
+      items: [{ key: 'old', en: 'Old' }],
+    };
+    const newer: JsonLinkProject = {
+      format: 'jsonlink',
+      version: '1.0.0',
+      name: 'fresh',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+      languages: ['en'],
+      items: [{ key: 'new', en: 'New' }],
+    };
+
+    it('prefers the draft with the later updatedAt', () => {
+      expect(pickNewerDraft(older, newer)?.items[0].key).toBe('new');
+      expect(pickNewerDraft(newer, older)?.items[0].key).toBe('new');
+    });
+
+    it('returns the non-null draft when the other is missing', () => {
+      expect(pickNewerDraft(null, newer)?.name).toBe('fresh');
+      expect(pickNewerDraft(older, null)?.name).toBe('stale');
+      expect(pickNewerDraft(null, null)).toBeNull();
+    });
+
+    it('prefers the larger copy when timestamps match (IndexedDB quota fallback)', () => {
+      const small: JsonLinkProject = { ...newer, items: [{ key: 'a', en: 'A' }] };
+      const large: JsonLinkProject = {
+        ...newer,
+        items: [
+          { key: 'a', en: 'A' },
+          { key: 'b', en: 'B' },
+        ],
+      };
+      expect(pickNewerDraft(small, large)?.items).toHaveLength(2);
+    });
   });
 
   describe('encrypted .jsonlink file format', () => {
@@ -161,9 +234,80 @@ describe('project.ts', () => {
     it('rejects decryption when ciphertext is corrupted/tampered', async () => {
       const encryptedContent = await buildProjectFileContent('my-app', sampleItems, sampleLangs, 'secret123');
       const parsed = JSON.parse(encryptedContent);
-      // Flip the last characters of ciphertext
       parsed.ciphertext = parsed.ciphertext.slice(0, -4) + 'AAAA';
       await expect(decryptProjectFile(JSON.stringify(parsed), 'secret123')).rejects.toThrow('INCORRECT_PASSWORD');
+    });
+  });
+
+  describe('Recent projects and async draft persistence', () => {
+    const mockStorage: Record<string, string> = {};
+
+    beforeEach(() => {
+      for (const key in mockStorage) {
+        delete mockStorage[key];
+      }
+
+      vi.stubGlobal('localStorage', {
+        getItem: vi.fn((key: string) => mockStorage[key] || null),
+        setItem: vi.fn((key: string, val: string) => {
+          mockStorage[key] = val;
+        }),
+        removeItem: vi.fn((key: string) => {
+          delete mockStorage[key];
+        }),
+      });
+    });
+
+    it('records recent projects and lists them', async () => {
+      const proj: JsonLinkProject = {
+        format: 'jsonlink',
+        version: '1.0.0',
+        name: 'test-app',
+        updatedAt: '2026-09-20T10:00:00.000Z',
+        languages: ['en', 'my'],
+        items: [{ key: 'app.name', en: 'App', my: 'အက်ပ်' }],
+      };
+
+      await recordRecentProject(proj);
+      const list = await listRecentProjects();
+      expect(list.length).toBeGreaterThan(0);
+      expect(list[0].name).toBe('test-app');
+      expect(list[0].languages).toEqual(['en', 'my']);
+      expect(list[0].itemCount).toBe(1);
+    });
+
+    it('deletes a recent project and clears all', async () => {
+      const proj: JsonLinkProject = {
+        format: 'jsonlink',
+        version: '1.0.0',
+        name: 'test-app-2',
+        updatedAt: '2026-09-20T10:00:00.000Z',
+        languages: ['en'],
+        items: [{ key: 'title', en: 'Hello' }],
+      };
+
+      await recordRecentProject(proj);
+      const list = await listRecentProjects();
+      expect(list.some(p => p.name === 'test-app-2')).toBe(true);
+
+      const targetId = list.find(p => p.name === 'test-app-2')?.id;
+      if (targetId) {
+        await deleteRecentProject(targetId);
+        const afterDelete = await listRecentProjects();
+        expect(afterDelete.some(p => p.id === targetId)).toBe(false);
+      }
+
+      await clearRecentProjects();
+      const afterClear = await listRecentProjects();
+      expect(afterClear).toHaveLength(0);
+    });
+
+    it('loads draft asynchronously with loadLocalDraftAsync', async () => {
+      saveLocalDraft('async-draft', [{ key: 'hi', en: 'Hi' }], ['en']);
+      const loaded = await loadLocalDraftAsync();
+      expect(loaded).not.toBeNull();
+      expect(loaded?.name).toBe('async-draft');
+      expect(loaded?.items[0].key).toBe('hi');
     });
   });
 });

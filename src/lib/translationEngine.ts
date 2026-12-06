@@ -63,9 +63,14 @@ export interface IcuEvaluationResult {
   detectedVariables: string[];
 }
 
+export interface LinterOptions {
+  ignoreExtraVariables?: boolean;
+}
+
 export interface InspectionOptions {
   locale?: string;
   maxExpansionRatio?: number;
+  ignoreExtraVariables?: boolean;
 }
 
 export interface TranslationInspection {
@@ -104,6 +109,30 @@ function setBoundedCache<K, V>(map: Map<K, V>, key: K, value: V): void {
     }
   }
   map.set(key, value);
+}
+
+function getIcuPluralRanges(text: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  const regex = new RegExp(ICU_SELECTOR_REGEX.source, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const matchedType = match[0].toLowerCase();
+    if (matchedType.includes('plural') || matchedType.includes('selectordinal')) {
+      const startIndex = match.index;
+      let depth = 0;
+      for (let i = startIndex; i < text.length; i++) {
+        if (text[i] === '{') depth++;
+        else if (text[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            ranges.push([startIndex, i]);
+            break;
+          }
+        }
+      }
+    }
+  }
+  return ranges;
 }
 
 /**
@@ -156,6 +185,52 @@ export function tokenizeVariables(text: string): TokenPart[] {
     });
   }
 
+  const pluralRanges = getIcuPluralRanges(text);
+  if (pluralRanges.length > 0) {
+    const refined: TokenPart[] = [];
+    let currentOffset = 0;
+
+    for (const token of tokens) {
+      if (token.isVariable || !token.text.includes('#')) {
+        refined.push(token);
+        currentOffset += token.text.length;
+        continue;
+      }
+
+      const tokenStart = currentOffset;
+      const tokenEnd = currentOffset + token.text.length;
+      const inPlural = pluralRanges.some(([rStart, rEnd]) => tokenStart < rEnd && tokenEnd > rStart);
+
+      if (!inPlural) {
+        refined.push(token);
+        currentOffset += token.text.length;
+        continue;
+      }
+
+      let subLast = 0;
+      for (let i = 0; i < token.text.length; i++) {
+        if (token.text[i] === '#') {
+          const globalCharIdx = tokenStart + i;
+          const charInPlural = pluralRanges.some(([rStart, rEnd]) => globalCharIdx >= rStart && globalCharIdx <= rEnd);
+          if (charInPlural) {
+            if (i > subLast) {
+              refined.push({ text: token.text.slice(subLast, i), isVariable: false });
+            }
+            refined.push({ text: '#', isVariable: true });
+            subLast = i + 1;
+          }
+        }
+      }
+      if (subLast < token.text.length) {
+        refined.push({ text: token.text.slice(subLast), isVariable: false });
+      }
+      currentOffset += token.text.length;
+    }
+    const finalRes = refined.length > 0 ? refined : [{ text, isVariable: false }];
+    setBoundedCache(tokenizeVarsCache, text, finalRes);
+    return finalRes;
+  }
+
   const res = tokens.length > 0 ? tokens : [{ text, isVariable: false }];
   setBoundedCache(tokenizeVarsCache, text, res);
   return res;
@@ -171,11 +246,34 @@ export function extractVariables(text: string): string[] {
 
   const results = new Set<string>();
 
-  // 1. ICU plural / select selector variables
+  // 1. ICU plural / select selector variables & nested # number tokens
   const icuSelectorRegex = new RegExp(ICU_SELECTOR_REGEX.source, 'g');
   let icuMatch: RegExpExecArray | null;
   while ((icuMatch = icuSelectorRegex.exec(text)) !== null) {
     results.add(`{${icuMatch[1]}}`);
+
+    const matchedType = icuMatch[0].toLowerCase();
+    if (matchedType.includes('plural') || matchedType.includes('selectordinal')) {
+      const startIndex = icuMatch.index;
+      let depth = 0;
+      let endIndex = -1;
+      for (let i = startIndex; i < text.length; i++) {
+        if (text[i] === '{') depth++;
+        else if (text[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            endIndex = i;
+            break;
+          }
+        }
+      }
+      if (endIndex !== -1) {
+        const pluralBody = text.slice(startIndex, endIndex);
+        if (pluralBody.includes('#')) {
+          results.add('#');
+        }
+      }
+    }
   }
 
   // 2. General interpolation variables
@@ -272,25 +370,17 @@ export function validateVariables(
   if (cached !== undefined) return cached;
 
   const sourceVars = extractVariables(sourceText);
-  if (sourceVars.length === 0) {
-    const passResult = { isValid: true, missingVariables: [], extraVariables: [] };
-    targetCache.set(targetText, passResult);
-    return passResult;
-  }
+  const targetVars = extractVariables(targetText);
+  const sourceVarSet = new Set(sourceVars);
+  const targetVarSet = new Set(targetVars);
 
-  const targetVars = new Set(extractVariables(targetText));
-  const missingVariables: string[] = [];
-
-  for (const v of sourceVars) {
-    if (!targetVars.has(v)) {
-      missingVariables.push(v);
-    }
-  }
+  const missingVariables = sourceVars.filter(v => !targetVarSet.has(v));
+  const extraVariables = targetVars.filter(v => !sourceVarSet.has(v));
 
   const result: VariableValidationResult = {
     isValid: missingVariables.length === 0,
     missingVariables,
-    extraVariables: [],
+    extraVariables,
   };
   targetCache.set(targetText, result);
   return result;
@@ -398,7 +488,8 @@ export function evaluateIcuMessage(
 export function runLocalizationLinter(
   items: TranslationItem[],
   languages: string[],
-  sourceLang = 'en'
+  sourceLang = 'en',
+  options?: LinterOptions
 ): LintReport {
   const issues: LintIssue[] = [];
   const effectiveSource = languages.includes(sourceLang) ? sourceLang : languages[0] || 'en';
@@ -469,6 +560,17 @@ export function runLocalizationLinter(
             category: 'variable-mismatch',
             severity: 'error',
             message: `Missing variable(s) from ${effectiveSource.toUpperCase()}: ${validation.missingVariables.join(', ')}`,
+            details: `Source: "${sourceVal}" | Target: "${val}"`,
+          });
+        }
+        if (!options?.ignoreExtraVariables && validation.extraVariables.length > 0) {
+          issues.push({
+            id: `var-extra-${item.key}-${lang}`,
+            key: item.key,
+            lang,
+            category: 'variable-mismatch',
+            severity: 'warning',
+            message: `Extra variable(s) not in ${effectiveSource.toUpperCase()}: ${validation.extraVariables.join(', ')}`,
             details: `Source: "${sourceVal}" | Target: "${val}"`,
           });
         }
@@ -626,6 +728,17 @@ export function inspectTranslation(
     });
   }
 
+  if (!options?.ignoreExtraVariables && validation.extraVariables.length > 0) {
+    issues.push({
+      id: 'variable-extra',
+      key: '',
+      category: 'variable-mismatch',
+      severity: 'warning',
+      message: `Extra variable(s): ${validation.extraVariables.join(', ')}`,
+      canAutoFix: false,
+    });
+  }
+
   const maxRatio = options?.maxExpansionRatio ?? 2.5;
   if (source.length >= 5 && targetText.length > source.length * maxRatio) {
     issues.push({
@@ -686,8 +799,8 @@ export class TranslationEngineModule {
     return isIcuPlural(message);
   }
 
-  auditWorkspace(items: TranslationItem[], languages: string[], sourceLang?: string): LintReport {
-    return runLocalizationLinter(items, languages, sourceLang);
+  auditWorkspace(items: TranslationItem[], languages: string[], sourceLang?: string, options?: LinterOptions): LintReport {
+    return runLocalizationLinter(items, languages, sourceLang, options);
   }
 
   fixAllWhitespace(items: TranslationItem[], languages: string[]): { updatedItems: TranslationItem[]; fixedCount: number } {

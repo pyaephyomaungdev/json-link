@@ -16,6 +16,8 @@ import {
   RefreshCw,
   CheckCircle2,
 } from 'lucide-react';
+import { KeyCollisionWarning } from '@/lib/parser';
+import { KeyCollisionWarningPanel } from './KeyCollisionWarningPanel';
 
 export interface DiffResult {
   newKeys: TranslationItem[];
@@ -28,6 +30,8 @@ export interface DiffResult {
   unchangedCount: number;
   allIncomingLanguages: string[];
   incomingItems: TranslationItem[];
+  keyCollisions?: KeyCollisionWarning[];
+  isFreshWorkspace?: boolean;
 }
 
 interface DiffMergeModalProps {
@@ -52,14 +56,22 @@ export const DiffMergeModal: React.FC<DiffMergeModalProps> = ({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle className="text-base font-semibold text-foreground">
-            Import Comparison & Merge Preview
+            {diff.isFreshWorkspace
+              ? 'Import Preview — Flattened Key Collisions'
+              : 'Import Comparison & Merge Preview'}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
-            Review differences between your current spreadsheet and the uploaded file.
+            {diff.isFreshWorkspace
+              ? 'Review the flattened key collisions below before creating the workspace.'
+              : 'Review differences between your current spreadsheet and the uploaded file.'}
           </DialogDescription>
         </DialogHeader>
 
         <DialogBody className="space-y-4 text-xs">
+
+        {(diff.keyCollisions?.length ?? 0) > 0 && (
+          <KeyCollisionWarningPanel collisions={diff.keyCollisions!} />
+        )}
 
         {/* Summary Stats Badges */}
         <div className="grid grid-cols-3 gap-1.5 sm:gap-3 my-2 text-xs">
@@ -76,7 +88,7 @@ export const DiffMergeModal: React.FC<DiffMergeModalProps> = ({
               <PlusCircle className="size-3.5 sm:size-4 shrink-0" />
               <span className="truncate">+{diff.newKeys.length} New</span>
             </div>
-            <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5 sm:mt-1 hidden xs:block">
+            <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5 sm:mt-1 hidden sm:block">
               Keys not in current
             </p>
           </button>
@@ -94,7 +106,7 @@ export const DiffMergeModal: React.FC<DiffMergeModalProps> = ({
               <RefreshCw className="size-3.5 sm:size-4 shrink-0" />
               <span className="truncate">~{diff.modifiedKeys.length} Modified</span>
             </div>
-            <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5 sm:mt-1 hidden xs:block">
+            <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5 sm:mt-1 hidden sm:block">
               Altered translations
             </p>
           </button>
@@ -104,7 +116,7 @@ export const DiffMergeModal: React.FC<DiffMergeModalProps> = ({
               <CheckCircle2 className="size-3.5 sm:size-4 text-primary shrink-0" />
               <span className="truncate">={diff.unchangedCount} Same</span>
             </div>
-            <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5 sm:mt-1 hidden xs:block">
+            <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5 sm:mt-1 hidden sm:block">
               Identical in both
             </p>
           </div>
@@ -191,33 +203,46 @@ export const DiffMergeModal: React.FC<DiffMergeModalProps> = ({
             Cancel
           </Button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onConfirmMerge('add-only')}
-            disabled={diff.newKeys.length === 0}
-            className="text-xs h-8"
-          >
-            Add New (+{diff.newKeys.length})
-          </Button>
+          {diff.isFreshWorkspace ? (
+            <Button
+              size="sm"
+              onClick={() => onConfirmMerge('replace')}
+              className="gap-1.5 font-semibold text-xs shadow-xs h-8"
+            >
+              <CheckCircle2 className="size-3.5" />
+              <span>Create Workspace</span>
+            </Button>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onConfirmMerge('add-only')}
+                disabled={diff.newKeys.length === 0}
+                className="text-xs h-8"
+              >
+                Add New (+{diff.newKeys.length})
+              </Button>
 
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={() => onConfirmMerge('replace')}
-            className="text-xs h-8"
-          >
-            Overwrite
-          </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => onConfirmMerge('replace')}
+                className="text-xs h-8"
+              >
+                Overwrite
+              </Button>
 
-          <Button
-            size="sm"
-            onClick={() => onConfirmMerge('merge')}
-            className="gap-1.5 font-semibold text-xs shadow-xs h-8"
-          >
-            <GitMerge className="size-3.5" />
-            <span>Merge & Update</span>
-          </Button>
+              <Button
+                size="sm"
+                onClick={() => onConfirmMerge('merge')}
+                className="gap-1.5 font-semibold text-xs shadow-xs h-8"
+              >
+                <GitMerge className="size-3.5" />
+                <span>Merge & Update</span>
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

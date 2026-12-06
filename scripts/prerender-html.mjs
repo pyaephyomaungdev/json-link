@@ -113,10 +113,6 @@ function jsonLdFor(route) {
   return `<script type="application/ld+json">\n    ${JSON.stringify(page)}\n    </script>`;
 }
 
-function fallbackMarkup(route) {
-  return `<main class="seo-hero"><h1>${escapeText(route.h1)}</h1><p>${escapeText(route.lede)}</p></main>`;
-}
-
 export function absolutizeAssetUrls(html) {
   return html.replaceAll('src="./', 'src="/').replaceAll('href="./', 'href="/');
 }
@@ -138,7 +134,7 @@ export function renderRouteHtml(html, route, options = {}) {
   next = replaceOnce(
     next,
     /<div id="root">[\s\S]*?<\/div>/,
-    `<div id="root">${fallbackMarkup(route)}</div>`,
+    '<div id="root"></div>',
     '#root',
   );
   if (options.absolutize) next = absolutizeAssetUrls(next);
@@ -205,8 +201,8 @@ export function prerenderDist(distDir, env = process.env) {
   if (referencesBlockedFontHost(homeHtml) || referencesBlockedFontHost(bundledCss)) {
     throw new Error('Production build still loads a third-party font host');
   }
-  if (!bundledCss.includes('inter-latin-700.woff2')) {
-    throw new Error('Production CSS is missing the self-hosted Inter font');
+  if (!bundledCss.includes('ibm-plex-sans-latin.woff2') && !bundledCss.includes('inter-latin-700.woff2')) {
+    throw new Error('Production CSS is missing the self-hosted primary sans font');
   }
 }
 

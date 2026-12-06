@@ -24,7 +24,7 @@ function shell() {
 <meta property="og:image" content="https://json-link.pages.dev/og-image.png" />
 <script type="application/ld+json">{ "name": "old" }</script>
 </head><body>
-<div id="root"><main class="seo-hero"><h1>Old</h1><p>Old</p></main></div>
+<div id="root"></div>
 <script type="module" src="./assets/index-abc.js"></script>
 </body></html>`;
 }
@@ -49,14 +49,14 @@ describe('indexing', () => {
 });
 
 describe('prerendered route html', () => {
-  it('puts a unique title, description, canonical, and h1 in each route', () => {
+  it('puts a unique title, description, and canonical in each route without pre-hydration hero flash', () => {
     const seenTitles = new Set();
     for (const route of routeData.routes) {
       const html = renderRouteHtml(shell(), route, { absolutize: route.output !== 'index.html' });
       expect(html).toContain(`<title>${route.title}</title>`);
       expect(html).toContain(`content="${route.description}"`);
-      expect(html).toContain(`<h1>${route.h1.replaceAll('&', '&amp;')}</h1>`);
-      expect(html).toContain(route.lede);
+      expect(html).toContain('<div id="root"></div>');
+      expect(html).not.toContain('seo-hero');
       seenTitles.add(route.title);
       if (route.id === 'not-found') {
         expect(html).not.toContain('rel="canonical"');
@@ -101,10 +101,10 @@ describe('font host check', () => {
 });
 
 describe('source html', () => {
-  it('ships the hero in index.html and does not request Google Fonts', () => {
+  it('keeps index.html root clean without Google Fonts', () => {
     const html = fs.readFileSync(path.resolve('index.html'), 'utf8');
-    expect(html).toContain(`<h1>${home.h1}</h1>`);
-    expect(html).toContain(home.lede);
+    expect(html).toContain('<div id="root"></div>');
+    expect(html).not.toContain('seo-hero');
     expect(html).toContain(`<title>${home.title}</title>`);
     expect(html).toContain('<script src="/theme-init.js"></script>');
     expect(html).not.toContain('localStorage.getItem');

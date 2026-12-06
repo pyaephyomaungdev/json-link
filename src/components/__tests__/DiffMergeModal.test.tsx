@@ -81,4 +81,45 @@ describe('DiffMergeModal', () => {
     fireEvent.click(cancelBtn);
     expect(defaultProps.onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('displays key collision pointers and Create Workspace action for fresh workspace previews', () => {
+    const freshCollisionDiff: DiffResult = {
+      newKeys: [
+        { key: 'checkout.title', en: 'Literal label' },
+        { key: 'save', en: 'Save control' },
+      ],
+      modifiedKeys: [],
+      unchangedCount: 0,
+      allIncomingLanguages: ['en'],
+      incomingItems: [
+        { key: 'checkout.title', en: 'Literal label' },
+        { key: 'save', en: 'Save control' },
+      ],
+      isFreshWorkspace: true,
+      keyCollisions: [
+        {
+          key: 'checkout.title',
+          lang: 'en',
+          fileName: 'en.json',
+          entries: [
+            { pointer: '/checkout/title', value: 'Nested label', fileName: 'en.json' },
+            { pointer: '/checkout.title', value: 'Literal label', fileName: 'en.json' },
+          ],
+          kept: { pointer: '/checkout.title', value: 'Literal label', fileName: 'en.json' },
+        },
+      ],
+    };
+
+    render(<DiffMergeModal {...defaultProps} diff={freshCollisionDiff} />);
+
+    expect(
+      screen.getByRole('heading', { name: 'Import Preview — Flattened Key Collisions' })
+    ).not.toBeNull();
+    expect(screen.getByText('/checkout/title')).not.toBeNull();
+    expect(screen.getByText('/checkout.title')).not.toBeNull();
+
+    const createBtn = screen.getByRole('button', { name: /Create Workspace/i });
+    fireEvent.click(createBtn);
+    expect(defaultProps.onConfirmMerge).toHaveBeenCalledWith('replace');
+  });
 });

@@ -61,6 +61,11 @@ describe('variables.ts', () => {
       const selectStr = '{gender, select, male{He} female{She} other{They}} said hello';
       expect(extractVariables(selectStr)).toEqual(['{gender}']);
     });
+
+    it('extracts # number token when present in ICU plural expressions', () => {
+      const pluralWithHash = '{count, plural, =0{no items} one{# item} other{# items}}';
+      expect(extractVariables(pluralWithHash)).toEqual(['{count}', '#']);
+    });
   });
 
   describe('tokenizeVariables', () => {
@@ -146,9 +151,66 @@ describe('variables.ts', () => {
       expect(validateVariables(source, targetOk).isValid).toBe(true);
       expect(validateVariables(source, targetBad).isValid).toBe(false);
     });
+
+    it('reports extra placeholders in extraVariables without failing isValid', () => {
+      const result = validateVariables('Found {count} items', '找到 {count} 条 {extra}');
+      expect(result.isValid).toBe(true);
+      expect(result.missingVariables).toEqual([]);
+      expect(result.extraVariables).toEqual(['{extra}']);
+    });
+
+    it('reports missing placeholders even when extra placeholders are absent', () => {
+      const result = validateVariables('Found {count} items', '找到条目');
+      expect(result.isValid).toBe(false);
+      expect(result.missingVariables).toEqual(['{count}']);
+      expect(result.extraVariables).toEqual([]);
+    });
+
+    it('reports both missing and extra placeholders when target replaces a variable', () => {
+      const result = validateVariables('Found {count} items', '找到 {extra} 条');
+      expect(result.isValid).toBe(false);
+      expect(result.missingVariables).toEqual(['{count}']);
+      expect(result.extraVariables).toEqual(['{extra}']);
+    });
+
+    it('detects extra placeholders even when source has no variables', () => {
+      const result = validateVariables('Found items', '找到 {extra} 条');
+      expect(result.isValid).toBe(true);
+      expect(result.missingVariables).toEqual([]);
+      expect(result.extraVariables).toEqual(['{extra}']);
+    });
+
+    it('accepts legitimate reordered placeholders with empty missing and extra arrays', () => {
+      const result = validateVariables('{author} found {count} items', '共找到 {count} 条（作者：{author}）');
+      expect(result.isValid).toBe(true);
+      expect(result.missingVariables).toEqual([]);
+      expect(result.extraVariables).toEqual([]);
+    });
   });
 
   describe('tokenizeVariables — additional edge cases', () => {
+    it('tokenizes # as a variable token only inside ICU plural branches', () => {
+      const pluralStr = '{count, plural, one{# item} other{# items}}';
+      const tokens = tokenizeVariables(pluralStr);
+      const varTokens = tokens.filter(t => t.isVariable);
+      expect(varTokens.map(t => t.text)).toEqual(['#', '#']);
+
+      // Outside plural, # is normal plain text
+      const plainStr = 'Fix issue #42 in repository';
+      const plainTokens = tokenizeVariables(plainStr);
+      expect(plainTokens.some(t => t.isVariable && t.text === '#')).toBe(false);
+    });
+
+    it('validates that # number token is preserved in plural translations', () => {
+      const source = '{count, plural, one{# item} other{# items}}';
+      const targetOk = '{count, plural, other{# ဖိုင်}}';
+      const targetMissingHash = '{count, plural, other{ဖိုင်များ}}';
+
+      expect(validateVariables(source, targetOk).isValid).toBe(true);
+      expect(validateVariables(source, targetMissingHash).isValid).toBe(false);
+      expect(validateVariables(source, targetMissingHash).missingVariables).toContain('#');
+    });
+
     it('handles consecutive variables with no text between them', () => {
       const tokens = tokenizeVariables('{first}{last}');
       const varTokens = tokens.filter(t => t.isVariable);
@@ -197,10 +259,12 @@ describe('variables.ts', () => {
       const withVarSource = 'Submit {name}::x';
       const ok = validateVariables(withVarSource, 'Substitute {name}');
       const collidingPair = validateVariables('Submit', '{name}::x {other}');
-      // {other} exists only in target (extra vars are not flagged), {name} present — but
+      // {name} and {other} exist only in target (reported in extraVariables, isValid stays true) —
       // crucially the collision-free cache must NOT return the other pair's result object.
       expect(ok).not.toBe(collidingPair);
       expect(ok.missingVariables).toEqual([]);
+      expect(collidingPair.isValid).toBe(true);
+      expect(collidingPair.extraVariables).toEqual(['{name}', '{other}']);
     });
 
     it('keeps cache memory bounded under repeated distinct inputs', () => {

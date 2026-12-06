@@ -28,8 +28,10 @@ import {
   Layers,
   Package,
   Zap,
+  AlertTriangle,
 } from 'lucide-react';
 import { TranslationItem, ExportOptions, ExportFormat } from '@/types';
+import { detectNestedKeyConflicts } from '@/lib/parser';
 import {
   exportToExcel,
   exportToCsv,
@@ -42,6 +44,10 @@ import {
   exportToTypeScriptDts,
   exportAllAsProjectBundle,
   exportToViteStarterZip,
+  exportToXliffZip,
+  exportToPoZip,
+  generateXliff,
+  generatePo,
   generateLanguageJsonData,
   generateArbData,
   objectToYaml,
@@ -66,7 +72,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const saved = localStorage.getItem('jsonlink_last_export_format') as ExportFormat;
     const validFormats: ExportFormat[] = [
       'excel', 'csv', 'json-zip', 'json-combined', 'yaml-zip',
-      'android-xml', 'ios-strings', 'arb-zip', 'typescript-dts', 'project-bundle', 'vite-starter'
+      'android-xml', 'ios-strings', 'arb-zip', 'typescript-dts', 'project-bundle', 'vite-starter',
+      'xliff-zip', 'gettext-po'
     ];
     return validFormats.includes(saved) ? saved : 'excel';
   });
@@ -76,6 +83,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [filename, setFilename] = useState(defaultFilename || 'translations');
   const [previewLang, setPreviewLang] = useState(languages[0] || 'en');
   const [copied, setCopied] = useState(false);
+
+  const nestedConflicts = useMemo(
+    () => (nested ? detectNestedKeyConflicts(items.map(i => i.key)) : []),
+    [items, nested]
+  );
 
   const handleSelectTab = (tab: ExportFormat) => {
     setActiveTab(tab);
@@ -159,6 +171,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return `export type TranslationKey =\n${keysUnion}\n  | ...;\n\nexport type SupportedLanguage = ${languages.map(l => JSON.stringify(l)).join(' | ')};`;
     }
 
+    if (activeTab === 'xliff-zip') {
+      return generateXliff(sampleItems, previewLang, languages[0] || 'en');
+    }
+
+    if (activeTab === 'gettext-po') {
+      return generatePo(sampleItems, previewLang, languages[0] || 'en');
+    }
+
     if (activeTab === 'project-bundle') {
       return `Complete Multi-Framework Bundle:\n\n` +
         `├── web-locales/ (${languages.map(l => `${l}.json`).join(', ')})\n` +
@@ -202,6 +222,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       await exportToArbZip(items, languages, `${filename}_flutter_arb.zip`);
     } else if (activeTab === 'typescript-dts') {
       exportToTypeScriptDts(items, languages, `${filename}.d.ts`);
+    } else if (activeTab === 'xliff-zip') {
+      await exportToXliffZip(items, languages, languages[0] || 'en', `${filename}_xliff.zip`);
+    } else if (activeTab === 'gettext-po') {
+      await exportToPoZip(items, languages, languages[0] || 'en', `${filename}_po.zip`);
     }
 
     onOpenChange(false);
@@ -226,6 +250,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       { id: 'json-zip', label: 'JSON (ZIP)', shortLabel: 'JSON (ZIP)', category: 'bundles', icon: <Archive className="size-3.5 text-amber-500 shrink-0" /> },
       { id: 'json-combined', label: 'Single JSON', shortLabel: 'Single JSON', category: 'bundles', icon: <FileText className="size-3.5 text-purple-500 shrink-0" /> },
       { id: 'arb-zip', label: 'Flutter ARB (.arb)', shortLabel: 'Flutter ARB', category: 'platform', isRecommended: true, icon: <Code2 className="size-3.5 text-cyan-500 shrink-0" /> },
+      { id: 'xliff-zip', label: 'XLIFF 1.2 (.xlf)', shortLabel: 'XLIFF', category: 'platform', icon: <FileText className="size-3.5 text-orange-500 shrink-0" /> },
+      { id: 'gettext-po', label: 'GNU gettext (.po)', shortLabel: 'GNU gettext', category: 'platform', icon: <FileText className="size-3.5 text-teal-500 shrink-0" /> },
       { id: 'android-xml', label: 'Android (strings.xml)', shortLabel: 'Android XML', category: 'platform', icon: <Smartphone className="size-3.5 text-emerald-500 shrink-0" /> },
       { id: 'ios-strings', label: 'iOS (.strings)', shortLabel: 'iOS Strings', category: 'platform', icon: <Smartphone className="size-3.5 text-sky-500 shrink-0" /> },
       { id: 'typescript-dts', label: 'TypeScript (.d.ts)', shortLabel: 'TypeScript', category: 'platform', icon: <Code2 className="size-3.5 text-blue-600 shrink-0" /> },
@@ -454,6 +480,53 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             )}
           </div>
+
+          {/* Nested Export Conflict Warning */}
+          {nested &&
+            (activeTab === 'json-zip' || activeTab === 'json-combined' || activeTab === 'yaml-zip') &&
+            nestedConflicts.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-semibold text-amber-900 dark:text-amber-200">
+                        Nested key conflict warning ({nestedConflicts.length})
+                      </div>
+                      <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                        Nested export cannot store both a string value and child keys at the same
+                        path. Switch to Flat or rename the parent key to avoid losing values.
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setNested(false)}
+                    className="h-7 px-2 text-[11px] shrink-0 border-amber-500/40 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                  >
+                    Switch to Flat
+                  </Button>
+                </div>
+
+                <div className="max-h-24 overflow-y-auto space-y-1 pr-1">
+                  {nestedConflicts.map(conflict => (
+                    <div
+                      key={conflict.parentKey}
+                      className="text-[11px] font-mono bg-background/80 border border-amber-500/30 rounded px-2 py-1 text-foreground"
+                    >
+                      <span className="font-semibold">{conflict.parentKey}</span>{' '}
+                      <span className="text-muted-foreground font-sans">conflicts with</span>{' '}
+                      <span>{conflict.childKeys.join(', ')}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
           {/* Live Code Preview */}
           {previewText && (

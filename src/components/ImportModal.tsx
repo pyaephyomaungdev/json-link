@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -11,15 +11,22 @@ import {
 import { Button } from '@/components/ui/button';
 import { UploadCloud, FileText, CheckCircle2, AlertTriangle, FileSpreadsheet, X } from 'lucide-react';
 import {
-  parseJsonFile,
+  parseJsonFileWithReport,
   parseSpreadsheet,
   parseAndroidXml,
   parseIosStrings,
-  parseYamlFile,
+  parseYamlFileWithReport,
   parseArbFile,
+  parseXliffFile,
+  parsePoFile,
   mergeTranslations,
+  localePathFromFile,
+  translationItemsToLangMap,
+  collectKeyCollisions,
+  KeyCollisionEntry,
 } from '@/lib/parser';
 import { isProjectFileEncrypted } from '@/lib/project';
+import { KeyCollisionWarningPanel } from './KeyCollisionWarningPanel';
 import { TranslationItem } from '@/types';
 
 interface ImportModalProps {
@@ -33,8 +40,10 @@ interface ImportModalProps {
 interface LoadedFile {
   name: string;
   size: number;
-  type: 'json' | 'excel' | 'csv' | 'yaml' | 'xml' | 'strings' | 'arb';
+  type: 'json' | 'excel' | 'csv' | 'yaml' | 'xml' | 'strings' | 'arb' | 'xliff' | 'po';
   data: { [lang: string]: Record<string, string> } | { items: TranslationItem[]; languages: string[] };
+  sourcesByLang?: { [lang: string]: Record<string, KeyCollisionEntry[]> };
+  collisionCount?: number;
 }
 
 export const ImportModal: React.FC<ImportModalProps> = ({
@@ -81,12 +90,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             setError(`"${file.name}" is password-protected. Please open encrypted projects from the home screen or drag directly to workspace to unlock.`);
             continue;
           }
-          const parsed = parseJsonFile(text, file.name);
+          const parsed = parseJsonFileWithReport(text, file.name);
           newLoadedFiles.push({
             name: file.name,
             size: file.size,
             type: 'json',
-            data: parsed,
+            data: parsed.data,
+            sourcesByLang: parsed.sourcesByLang,
+            collisionCount: parsed.collisions.length,
           });
         } else if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
           const buffer = await file.arrayBuffer();
@@ -99,7 +110,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           });
         } else if (ext === 'xml') {
           const text = await file.text();
-          const parsed = parseAndroidXml(text, file.name);
+          const parsed = parseAndroidXml(text, localePathFromFile(file));
           newLoadedFiles.push({
             name: file.name,
             size: file.size,
@@ -108,7 +119,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           });
         } else if (ext === 'strings') {
           const text = await file.text();
-          const parsed = parseIosStrings(text, file.name);
+          const parsed = parseIosStrings(text, localePathFromFile(file));
           newLoadedFiles.push({
             name: file.name,
             size: file.size,
@@ -117,12 +128,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           });
         } else if (ext === 'yaml' || ext === 'yml') {
           const text = await file.text();
-          const parsed = parseYamlFile(text, file.name);
+          const parsed = parseYamlFileWithReport(text, file.name);
           newLoadedFiles.push({
             name: file.name,
             size: file.size,
             type: 'yaml',
-            data: parsed,
+            data: parsed.data,
+            sourcesByLang: parsed.sourcesByLang,
+            collisionCount: parsed.collisions.length,
           });
         } else if (ext === 'arb') {
           const text = await file.text();
@@ -133,8 +146,26 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             type: 'arb',
             data: parsed,
           });
+        } else if (ext === 'xlf' || ext === 'xliff') {
+          const text = await file.text();
+          const parsed = parseXliffFile(text, file.name);
+          newLoadedFiles.push({
+            name: file.name,
+            size: file.size,
+            type: 'xliff',
+            data: parsed,
+          });
+        } else if (ext === 'po' || ext === 'pot') {
+          const text = await file.text();
+          const parsed = parsePoFile(text, file.name);
+          newLoadedFiles.push({
+            name: file.name,
+            size: file.size,
+            type: 'po',
+            data: parsed,
+          });
         } else {
-          setError(`File format not supported: ${file.name}. Please upload .json, .jsonlink, .xlsx, .csv, .yaml, .xml, .strings, or .arb`);
+          setError(`File format not supported: ${file.name}. Please upload .json, .jsonlink, .xlsx, .csv, .yaml, .xml, .strings, .arb, .xlf/.xliff, or .po/.pot`);
         }
       }
 
@@ -164,6 +195,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setLoadedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
+  const keyCollisions = useMemo(() => collectKeyCollisions(loadedFiles), [loadedFiles]);
+
   const handleApply = () => {
     if (loadedFiles.length === 0) return;
 
@@ -175,7 +208,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         file.type === 'json' ||
         file.type === 'yaml' ||
         file.type === 'xml' ||
-        file.type === 'strings'
+        file.type === 'strings' ||
+        file.type === 'xliff' ||
+        file.type === 'po'
       ) {
         const jsonData = file.data as { [lang: string]: Record<string, string> };
         const res = mergeTranslations(baseItems, baseLanguages, jsonData);
@@ -186,17 +221,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         const res = mergeTranslations(
           baseItems,
           baseLanguages,
-          spreadsheetData.languages.reduce((acc, lang) => {
-            acc[lang] = {};
-            for (const item of spreadsheetData.items) {
-              acc[lang][item.key] = item[lang] || '';
-            }
-            return acc;
-          }, {} as Record<string, Record<string, string>>)
+          translationItemsToLangMap(spreadsheetData.items, spreadsheetData.languages)
         );
         baseItems = res.items;
         baseLanguages = res.languages;
-        // Preserve developer context / descriptions from spreadsheet items
+        // Preserve developer context / descriptions from spreadsheet and ARB items
         const baseMap = new Map(baseItems.map(b => [b.key, b]));
         for (const item of spreadsheetData.items) {
           if (item.description && baseMap.has(item.key)) {
@@ -230,7 +259,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             ref={fileInputRef}
             onChange={handleFileSelect}
             multiple
-            accept=".json,.jsonlink,.xlsx,.xls,.csv,.yaml,.yml,.xml,.strings,.arb"
+            accept=".json,.jsonlink,.xlsx,.xls,.csv,.yaml,.yml,.xml,.strings,.arb,.xlf,.xliff,.po,.pot"
             className="hidden"
           />
           <button
@@ -256,7 +285,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 Click to browse or drop your translation files here
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                Supports <span className="font-mono text-emerald-600 font-semibold">.jsonlink</span>, <span className="font-mono text-primary font-semibold">JSON</span>, <span className="font-mono text-cyan-600 dark:text-cyan-400 font-semibold">Flutter ARB</span>, Excel, CSV, YAML, Android XML, or iOS Strings
+                Supports <span className="font-mono text-emerald-600 font-semibold">.jsonlink</span>, <span className="font-mono text-primary font-semibold">JSON</span>, <span className="font-mono text-cyan-600 dark:text-cyan-400 font-semibold">Flutter ARB</span>, XLIFF (.xlf), GNU gettext (.po), Excel, CSV, YAML, Android XML, or iOS Strings
               </p>
             </div>
           </button>
@@ -290,6 +319,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       <span className="text-[10px] text-muted-foreground">
                         ({(file.size / 1024).toFixed(1)} KB)
                       </span>
+                      {(file.collisionCount ?? 0) > 0 && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 shrink-0">
+                          {file.collisionCount} collision{file.collisionCount === 1 ? '' : 's'}
+                        </span>
+                      )}
                     </div>
 
                     <button
@@ -304,6 +338,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   </div>
                 ))}
               </div>
+
+              <KeyCollisionWarningPanel collisions={keyCollisions} />
 
               {/* Import Options */}
               <div className="flex flex-col gap-2 border-t border-border pt-3 mt-1">

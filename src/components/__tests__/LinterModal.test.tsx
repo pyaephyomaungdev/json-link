@@ -75,4 +75,29 @@ describe('LinterModal', () => {
 
     expect(defaultProps.onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('shows extra variable warnings and hides them when Ignore extra variable warnings is toggled', () => {
+    const itemsWithExtra: TranslationItem[] = [
+      {
+        key: 'items.found',
+        en: 'Found {count} items',
+        zh: '找到 {count} 条 {extra}',
+      },
+    ];
+
+    render(
+      <LinterModal
+        {...defaultProps}
+        items={itemsWithExtra}
+        languages={['en', 'zh']}
+      />
+    );
+
+    expect(screen.getByText(/Extra variable\(s\) not in EN: \{extra\}/i)).not.toBeNull();
+
+    const toggle = screen.getByRole('checkbox', { name: /Ignore extra variable warnings/i });
+    fireEvent.click(toggle);
+
+    expect(screen.queryByText(/Extra variable\(s\) not in EN: \{extra\}/i)).toBeNull();
+  });
 });

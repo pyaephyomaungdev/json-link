@@ -37,6 +37,30 @@ describe('linter.ts', () => {
     expect(varIssues[0].key).toBe('msg');
   });
 
+  it('warns on extra placeholder in target and allows ignoring it via options', () => {
+    const items: TranslationItem[] = [
+      { key: 'found', en: 'Found {count} items', zh: '找到 {count} 条 {extra}' },
+    ];
+    const report = runLocalizationLinter(items, ['en', 'zh']);
+    const varIssues = report.issues.filter(i => i.category === 'variable-mismatch');
+    expect(varIssues).toHaveLength(1);
+    expect(varIssues[0].severity).toBe('warning');
+    expect(varIssues[0].message).toContain('{extra}');
+
+    const ignoredReport = runLocalizationLinter(items, ['en', 'zh'], 'en', {
+      ignoreExtraVariables: true,
+    });
+    expect(ignoredReport.issues.filter(i => i.category === 'variable-mismatch')).toHaveLength(0);
+  });
+
+  it('passes reordered placeholders with no variable-mismatch issues', () => {
+    const items: TranslationItem[] = [
+      { key: 'found.author', en: '{author} found {count} items', zh: '共找到 {count} 条（作者：{author}）' },
+    ];
+    const report = runLocalizationLinter(items, ['en', 'zh']);
+    expect(report.issues.filter(i => i.category === 'variable-mismatch')).toHaveLength(0);
+  });
+
   // ─── Untranslated ─────────────────────────────────────────────────────────
   it('detects untranslated strings for non-Latin target language', () => {
     const items: TranslationItem[] = [

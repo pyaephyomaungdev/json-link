@@ -2,15 +2,26 @@ import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
 import {
   flattenObject,
+  flattenObjectWithCollisions,
   unflattenObject,
+  detectNestedKeyConflicts,
   inferLanguageFromFilename,
   parseJsonFile,
+  parseJsonFileWithReport,
+  parseYamlFileWithReport,
+  collectKeyCollisions,
   mergeTranslations,
   parseAndroidXml,
   parseIosStrings,
   parseYamlFile,
   parseSpreadsheet,
   parseArbFile,
+  parseXliffFile,
+  parsePoFile,
+  applyLanguageHint,
+  mergeItemSubset,
+  localePathFromFile,
+  translationItemsToLangMap,
 } from '../parser';
 import { TranslationItem } from '@/types';
 
@@ -99,6 +110,30 @@ describe('parser.ts', () => {
       expect(({} as any).polluted).toBeUndefined();
       expect(({} as any).hacked).toBeUndefined();
     });
+
+    it('preserves nested subtree when a parent key also exists regardless of order', () => {
+      const parentFirst = unflattenObject({
+        checkout: 'Parent label',
+        'checkout.title': 'Title',
+      });
+      const childFirst = unflattenObject({
+        'checkout.title': 'Title',
+        checkout: 'Parent label',
+      });
+      expect(parentFirst).toEqual({ checkout: { title: 'Title' } });
+      expect(childFirst).toEqual({ checkout: { title: 'Title' } });
+    });
+  });
+
+  describe('detectNestedKeyConflicts', () => {
+    it('detects prefix/leaf conflicts for nested export and returns empty for clean keys', () => {
+      expect(
+        detectNestedKeyConflicts(['checkout', 'checkout.title', 'checkout.submit', 'save'])
+      ).toEqual([
+        { parentKey: 'checkout', childKeys: ['checkout.title', 'checkout.submit'] },
+      ]);
+      expect(detectNestedKeyConflicts(['checkout.title', 'checkout.submit', 'save'])).toEqual([]);
+    });
   });
 
   describe('inferLanguageFromFilename', () => {
@@ -119,6 +154,68 @@ describe('parser.ts', () => {
 
     it('falls back to basename for unrecognized patterns', () => {
       expect(inferLanguageFromFilename('custom_dictionary.json')).toBe('custom_dictionary');
+    });
+
+    it('reads language from Android and iOS folder paths', () => {
+      expect(inferLanguageFromFilename('res/values-fr/strings.xml')).toBe('fr');
+      expect(inferLanguageFromFilename('res/values/strings.xml')).toBe('en');
+      expect(inferLanguageFromFilename('ios/en.lproj/Localizable.strings')).toBe('en');
+      expect(inferLanguageFromFilename('ios/my.lproj/Localizable.strings')).toBe('my');
+      expect(inferLanguageFromFilename('strings.xml')).toBe('en');
+      expect(inferLanguageFromFilename('Localizable.strings')).toBe('en');
+    });
+  });
+
+  describe('applyLanguageHint', () => {
+    it('remaps a generic single-language map onto the hinted code', () => {
+      expect(applyLanguageHint({ strings: { hello: 'Bonjour' } }, 'fr')).toEqual({
+        fr: { hello: 'Bonjour' },
+      });
+    });
+
+    it('leaves a real language code alone', () => {
+      expect(applyLanguageHint({ en: { hello: 'Hello' } }, 'fr')).toEqual({
+        en: { hello: 'Hello' },
+      });
+    });
+  });
+
+  describe('mergeItemSubset', () => {
+    it('applies key renames using the original source key', () => {
+      const existing: TranslationItem[] = [
+        { key: 'auth.login', en: 'Sign In', my: 'ဝင်ရန်' },
+        { key: 'auth.logout', en: 'Sign Out', my: 'ထွက်ရန်' },
+        { key: 'hidden.row', en: 'Hidden', my: 'ဖျောက်' },
+      ];
+      const subset: TranslationItem[] = [
+        { key: 'auth.signin', en: 'Sign In', my: 'ဝင်ရန်', __sourceKey: 'auth.login' } as TranslationItem,
+        { key: 'auth.logout', en: 'Sign Out', my: 'ထွက်ရန်', __sourceKey: 'auth.logout' } as TranslationItem,
+      ];
+      const merged = mergeItemSubset(existing, subset);
+      expect(merged.map(i => i.key)).toEqual(['auth.signin', 'auth.logout', 'hidden.row']);
+      expect(merged.find(i => i.key === 'auth.signin')?.en).toBe('Sign In');
+      expect(merged.find(i => i.key === 'hidden.row')?.en).toBe('Hidden');
+    });
+  });
+
+  describe('localePathFromFile', () => {
+    it('prefers webkitRelativePath when present', () => {
+      const file = new File(['<resources></resources>'], 'strings.xml');
+      Object.defineProperty(file, 'webkitRelativePath', { value: 'res/values-fr/strings.xml' });
+      expect(localePathFromFile(file)).toBe('res/values-fr/strings.xml');
+    });
+  });
+
+  describe('translationItemsToLangMap', () => {
+    it('pivots spreadsheet rows into a language map', () => {
+      const map = translationItemsToLangMap(
+        [{ key: 'hello', en: 'Hello', my: 'မင်္ဂလာပါ' }],
+        ['en', 'my']
+      );
+      expect(map).toEqual({
+        en: { hello: 'Hello' },
+        my: { hello: 'မင်္ဂလာပါ' },
+      });
     });
   });
 
@@ -193,6 +290,156 @@ describe('parser.ts', () => {
     });
   });
 
+  describe('JSON Pointer collision detection', () => {
+    it('detects literal dotted key vs nested path collision in encounter order', () => {
+      const input = {
+        checkout: { title: 'Nested label' },
+        'checkout.title': 'Literal label',
+        save: 'Save control',
+      };
+      const result = flattenObjectWithCollisions(input);
+      expect(result.flat).toEqual({
+        'checkout.title': 'Literal label',
+        save: 'Save control',
+      });
+      expect(result.collisions).toHaveLength(1);
+      expect(result.collisions[0].key).toBe('checkout.title');
+      expect(result.collisions[0].entries).toEqual([
+        { pointer: '/checkout/title', value: 'Nested label' },
+        { pointer: '/checkout.title', value: 'Literal label' },
+      ]);
+      expect(result.collisions[0].kept).toEqual({
+        pointer: '/checkout.title',
+        value: 'Literal label',
+      });
+    });
+
+    it('detects collision when property order is reversed and keeps the nested value', () => {
+      const input = {
+        'checkout.title': 'Literal label',
+        checkout: { title: 'Nested label' },
+        save: 'Save control',
+      };
+      const result = flattenObjectWithCollisions(input);
+      expect(result.flat['checkout.title']).toBe('Nested label');
+      expect(result.collisions).toHaveLength(1);
+      expect(result.collisions[0].entries).toEqual([
+        { pointer: '/checkout.title', value: 'Literal label' },
+        { pointer: '/checkout/title', value: 'Nested label' },
+      ]);
+      expect(result.collisions[0].kept).toEqual({
+        pointer: '/checkout/title',
+        value: 'Nested label',
+      });
+    });
+
+    it('escapes ~ and / in JSON Pointer segments per RFC 6901', () => {
+      const result = flattenObjectWithCollisions({
+        'a~b': { 'c/d': 'Escaped value' },
+        'a~b.c/d': 'Flat value',
+      });
+      expect(result.collisions).toHaveLength(1);
+      expect(result.collisions[0].entries.map(e => e.pointer)).toEqual([
+        '/a~0b/c~1d',
+        '/a~0b.c~1d',
+      ]);
+    });
+
+    it('parseJsonFileWithReport annotates lang and fileName for single and multi-lang files', () => {
+      const singleJson = JSON.stringify({
+        checkout: { title: 'Nested label' },
+        'checkout.title': 'Literal label',
+      });
+      const singleReport = parseJsonFileWithReport(singleJson, 'en.json');
+      expect(singleReport.collisions).toHaveLength(1);
+      expect(singleReport.collisions[0].lang).toBe('en');
+      expect(singleReport.collisions[0].fileName).toBe('en.json');
+
+      const multiJson = JSON.stringify({
+        en: {
+          checkout: { title: 'Nested' },
+          'checkout.title': 'Literal',
+        },
+        my: {
+          save: 'သိမ်းမည်',
+        },
+      });
+      const multiReport = parseJsonFileWithReport(multiJson, 'translations.json');
+      expect(multiReport.collisions).toHaveLength(1);
+      expect(multiReport.collisions[0].lang).toBe('en');
+      expect(multiReport.collisions[0].entries.map(e => e.pointer)).toEqual([
+        '/en/checkout/title',
+        '/en/checkout.title',
+      ]);
+    });
+
+    it('collectKeyCollisions flags flat vs nested across separate files for the same language without false positives', () => {
+      const nested = parseJsonFileWithReport(
+        JSON.stringify({ checkout: { title: 'Nested label' } }),
+        'nested_en.json'
+      );
+      const flat = parseJsonFileWithReport(
+        JSON.stringify({ 'checkout.title': 'Literal label' }),
+        'flat_en.json'
+      );
+      const samePointerOverride = parseJsonFileWithReport(
+        JSON.stringify({ checkout: { title: 'Updated nested' } }),
+        'override_en.json'
+      );
+
+      // Different pointers across two files -> collision
+      const crossFileCollisions = collectKeyCollisions([
+        { name: 'nested_en.json', sourcesByLang: nested.sourcesByLang },
+        { name: 'flat_en.json', sourcesByLang: flat.sourcesByLang },
+      ]);
+      expect(crossFileCollisions).toHaveLength(1);
+      expect(crossFileCollisions[0].fileName).toBeUndefined();
+      expect(crossFileCollisions[0].entries).toEqual([
+        { pointer: '/checkout/title', value: 'Nested label', fileName: 'nested_en.json' },
+        { pointer: '/checkout.title', value: 'Literal label', fileName: 'flat_en.json' },
+      ]);
+
+      // Identical pointer across two files -> normal override, no collision
+      const noCollision = collectKeyCollisions([
+        { name: 'nested_en.json', sourcesByLang: nested.sourcesByLang },
+        { name: 'override_en.json', sourcesByLang: samePointerOverride.sourcesByLang },
+      ]);
+      expect(noCollision).toHaveLength(0);
+    });
+
+    it('parseYamlFileWithReport detects nested vs literal dotted key collisions in YAML', () => {
+      const yaml = [
+        'checkout:',
+        '  title: Nested label',
+        'checkout.title: Literal label',
+        'save: Save control',
+      ].join('\n');
+      const report = parseYamlFileWithReport(yaml, 'en.yaml');
+      expect(report.collisions).toHaveLength(1);
+      expect(report.collisions[0].lang).toBe('en');
+      expect(report.collisions[0].key).toBe('checkout.title');
+      expect(report.collisions[0].entries.map(e => e.pointer)).toEqual([
+        '/checkout/title',
+        '/checkout.title',
+      ]);
+
+      const prefixedYaml = [
+        'en:',
+        '  checkout:',
+        '    title: Nested label',
+        '  checkout.title: Literal label',
+      ].join('\n');
+      const prefixedReport = parseYamlFileWithReport(prefixedYaml, 'messages.yaml');
+      expect(prefixedReport.collisions).toHaveLength(1);
+      expect(prefixedReport.collisions[0].lang).toBe('en');
+      expect(prefixedReport.collisions[0].key).toBe('checkout.title');
+      expect(prefixedReport.collisions[0].entries.map(e => e.pointer)).toEqual([
+        '/en/checkout/title',
+        '/en/checkout.title',
+      ]);
+    });
+  });
+
   describe('mergeTranslations', () => {
     it('merges new languages into existing items without losing existing translations', () => {
       const existingItems: TranslationItem[] = [
@@ -249,6 +496,13 @@ describe('parser.ts', () => {
       expect(res.en['static_label']).toBe('Copyright');
       expect(res.en['version_info']).toBe('Version 1.0');
     });
+
+    it('uses Android values-xx folder as the language code', () => {
+      const xml = `<resources><string name="hello">Bonjour</string></resources>`;
+      const res = parseAndroidXml(xml, 'android/app/src/main/res/values-fr/strings.xml');
+      expect(res.fr?.hello).toBe('Bonjour');
+      expect(res.strings).toBeUndefined();
+    });
   });
 
   describe('parseIosStrings', () => {
@@ -274,6 +528,12 @@ describe('parser.ts', () => {
       expect(res.en).toBeDefined();
       expect(res.en['help.website']).toBe('https://example.com/docs');
       expect(res.en['api.endpoint']).toBe('http://api.service.io/v1');
+    });
+
+    it('uses the enclosing lproj folder as the language code', () => {
+      const res = parseIosStrings('"ok" = "OK";', 'ios/Runner/fr.lproj/Localizable.strings');
+      expect(res.fr?.ok).toBe('OK');
+      expect(res.localizable).toBeUndefined();
     });
   });
 
@@ -428,6 +688,88 @@ en:
       expect(() => parseArbFile('["not", "an", "object"]', 'app.arb')).toThrow(
         'Invalid ARB structure: Root must be a JSON object.'
       );
+    });
+  });
+
+  describe('parseXliffFile', () => {
+    it('parses XLIFF 1.2 files correctly with source and target', () => {
+      const xliffContent = `<?xml version="1.0" encoding="UTF-8"?>
+<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">
+  <file source-language="en" target-language="my" datatype="plaintext" original="messages">
+    <body>
+      <trans-unit id="app.greeting">
+        <source>Hello World</source>
+        <target>မင်္ဂလာပါကမ္ဘာလောက</target>
+      </trans-unit>
+      <trans-unit id="app.save">
+        <source>Save &amp; Exit</source>
+        <target>သိမ်းဆည်းပြီး ထွက်မည်</target>
+      </trans-unit>
+    </body>
+  </file>
+</xliff>`;
+
+      const result = parseXliffFile(xliffContent, 'messages_my.xlf');
+      expect(result).toHaveProperty('my');
+      expect(result.my['app.greeting']).toBe('မင်္ဂလာပါကမ္ဘာလောက');
+      expect(result.my['app.save']).toBe('သိမ်းဆည်းပြီး ထွက်မည်');
+    });
+
+    it('parses XLIFF 2.0 unit format', () => {
+      const xliff2 = `<xliff version="2.0" xmlns="urn:oasis:names:tc:xliff:document:2.0" srcLang="en" trgLang="es">
+  <file id="f1">
+    <unit id="btn.ok">
+      <segment>
+        <source>OK</source>
+        <target>Aceptar</target>
+      </segment>
+    </unit>
+  </file>
+</xliff>`;
+
+      const result = parseXliffFile(xliff2, 'strings.xliff');
+      expect(result).toHaveProperty('es');
+      expect(result.es['btn.ok']).toBe('Aceptar');
+    });
+  });
+
+  describe('parsePoFile', () => {
+    it('parses GNU gettext .po files and preserves developer keys from #: reference comments', () => {
+      const poContent = `msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\\n"
+"Language: ja\\n"
+
+#. Greeting message
+#: app.welcome
+msgid "Welcome to our application"
+msgstr "ようこそ"
+
+#: app.multiline
+msgid "Line 1\\n"
+"Line 2"
+msgstr "1行目\\n"
+"2行目"
+`;
+
+      const result = parsePoFile(poContent, 'ja.po');
+      expect(result).toHaveProperty('ja');
+      expect(result.ja['app.welcome']).toBe('ようこそ');
+      expect(result.ja['app.multiline']).toBe('1行目\n2行目');
+    });
+
+    it('falls back to msgid as key when no #: reference comment exists', () => {
+      const poContent = `msgid ""
+msgstr ""
+"Language: my\\n"
+
+msgid "Save Project"
+msgstr "ပရောဂျက်သိမ်းရန်"
+`;
+
+      const result = parsePoFile(poContent, 'my.po');
+      expect(result).toHaveProperty('my');
+      expect(result.my['Save Project']).toBe('ပရောဂျက်သိမ်းရန်');
     });
   });
 });

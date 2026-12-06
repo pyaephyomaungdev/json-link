@@ -8,7 +8,6 @@ import { AddLanguageDialog } from '@/components/AddLanguageDialog';
 import { ExitConfirmDialog } from '@/components/ExitConfirmDialog';
 import { CommandPalette, CommandItem } from '@/components/CommandPalette';
 import { ConfirmDialog, ConfirmDialogConfig } from '@/components/ConfirmDialog';
-import { LandingPage } from '@/components/LandingPage';
 import { PwaInstallButton } from '@/components/PwaInstallButton';
 import { GithubIcon } from '@/components/GithubIcon';
 import { decodeSharePayload, isPayloadEncrypted, ShareProjectData } from '@/lib/shareUrl';
@@ -18,8 +17,10 @@ import type { DiffResult } from '@/components/DiffMergeModal';
 // Code-split secondary pages
 const DocsPage = lazy(() => import('@/components/DocsPage').then(m => ({ default: m.DocsPage })));
 const AboutPage = lazy(() => import('@/components/AboutPage').then(m => ({ default: m.AboutPage })));
+const ChangelogPage = lazy(() => import('@/components/ChangelogPage').then(m => ({ default: m.ChangelogPage })));
 const LegalPage = lazy(() => import('@/components/LegalPage').then(m => ({ default: m.LegalPage })));
 const NotFoundPage = lazy(() => import('@/components/NotFoundPage').then(m => ({ default: m.NotFoundPage })));
+const LandingPage = lazy(() => import('@/components/LandingPage').then(m => ({ default: m.LandingPage })));
 
 // Code-split heavy modals and dialogs
 const ImportModal = lazy(() => import('@/components/ImportModal').then(m => ({ default: m.ImportModal })));
@@ -40,6 +41,8 @@ const ShareModal = lazy(() => import('@/components/ShareModal').then(m => ({ def
 const UnlockShareDialog = lazy(() => import('@/components/UnlockShareDialog').then(m => ({ default: m.UnlockShareDialog })));
 const LiveCollabModal = lazy(() => import('@/components/LiveCollabModal').then(m => ({ default: m.LiveCollabModal })));
 const CollabPinDialog = lazy(() => import('@/components/CollabPinDialog').then(m => ({ default: m.CollabPinDialog })));
+const RecentProjectsModal = lazy(() => import('@/components/RecentProjectsModal').then(m => ({ default: m.RecentProjectsModal })));
+const ShortcutsModal = lazy(() => import('@/components/ShortcutsModal').then(m => ({ default: m.ShortcutsModal })));
 import { useCollabSession } from '@/hooks/useCollabSession';
 import {
   CollabPeerUser,
@@ -61,16 +64,29 @@ import { CollabHeaderControl } from '@/components/CollabHeaderControl';
 import { runLocalizationLinter } from '@/lib/linter';
 import { isEffectivelyMissing } from '@/lib/variables';
 import {
-  parseJsonFile,
+  parseJsonFileWithReport,
+  collectKeyCollisions,
+  KeyCollisionEntry,
   parseSpreadsheet,
   parseAndroidXml,
   parseIosStrings,
-  parseYamlFile,
+  parseYamlFileWithReport,
   parseArbFile,
   mergeTranslations,
+  localePathFromFile,
+  mergeItemSubset,
 } from '@/lib/parser';
 import { generatePseudoLocaleRecords } from '@/lib/pseudoloc';
-import { loadLocalDraft, saveLocalDraft, clearLocalDraft, parseProjectFile, isProjectFileEncrypted } from '@/lib/project';
+import {
+  loadLocalDraft,
+  loadLocalDraftAsync,
+  pickNewerDraft,
+  saveLocalDraft,
+  clearLocalDraft,
+  parseProjectFile,
+  isProjectFileEncrypted,
+  recordRecentProject,
+} from '@/lib/project';
 import { useHistory } from '@/hooks/useHistory';
 import {
   Moon,
@@ -101,6 +117,8 @@ import {
   X,
   Lightbulb,
   Star,
+  Clock,
+  Keyboard,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -113,6 +131,38 @@ function getDevBase(): string {
   if (devConfig?.route) return devConfig.route.replace(/\/+$/, '');
   if (window.location.pathname.startsWith('/__jsonlink')) return '/__jsonlink';
   return '';
+}
+
+function translationTablesMatch(
+  a: TranslationItem[],
+  b: TranslationItem[],
+  languages: string[]
+): boolean {
+  if (a.length !== b.length) return false;
+  const other = new Map(b.map(item => [item.key, item]));
+  for (const item of a) {
+    const match = other.get(item.key);
+    if (!match) return false;
+    if ((item.description || '') !== (match.description || '')) return false;
+    for (const lang of languages) {
+      if ((item[lang] ?? '') !== (match[lang] ?? '')) return false;
+    }
+  }
+  return true;
+}
+
+function serializeTranslationSnapshot(items: TranslationItem[], languages: string[]): string {
+  return JSON.stringify({
+    languages,
+    items: items.map(item => {
+      const row: Record<string, string> = { key: item.key };
+      if (item.description) row.description = item.description;
+      for (const lang of languages) {
+        row[lang] = item[lang] ?? '';
+      }
+      return row;
+    }),
+  });
 }
 
 function PageLoadingFallback({ isDark }: { isDark: boolean }) {
@@ -148,11 +198,38 @@ export function App() {
   );
   const [isEditingProjectName, setIsEditingProjectName] = useState<boolean>(false);
   const projectNameInputRef = useRef<HTMLInputElement>(null);
+  const folderSnapshotRef = useRef<string>('');
 
   const isDevMode = typeof window !== 'undefined' && Boolean(
     (window as any).__JSONLINK_DEV_MODE__ ||
     window.location.pathname.startsWith('/__jsonlink')
   );
+
+  // Reconcile localStorage + IndexedDB by updatedAt even when a sync LS draft loaded first
+  useEffect(() => {
+    if (isDevMode) return;
+    let cancelled = false;
+    loadLocalDraftAsync()
+      .then(draft => {
+        if (cancelled || !draft) return;
+        if (initialDraft && pickNewerDraft(initialDraft, draft) === initialDraft) {
+          return;
+        }
+        if (Array.isArray(draft.items)) {
+          setItemsWithoutHistory(draft.items);
+        }
+        if (Array.isArray(draft.languages) && draft.languages.length > 0) {
+          setLanguages(draft.languages);
+        }
+        if (draft.name) {
+          setProjectName(draft.name);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialDraft, isDevMode, setItemsWithoutHistory]);
 
   const [isDevDiskDirty, setIsDevDiskDirty] = useState(false);
   const [isSavingToDevDisk, setIsSavingToDevDisk] = useState(false);
@@ -183,48 +260,79 @@ export function App() {
     } catch {}
   }, [isWorkspaceActive]);
 
-  // Dev mode: auto-fetch local project translations from Vite dev server middleware
+  // Dev mode: load disk locales, but keep a newer/different browser draft instead of clobbering it
   useEffect(() => {
     if (!isDevMode) return;
     setIsWorkspaceActive(true);
 
     const devConfig = (window as any).__JSONLINK_DEV_MODE__;
     const apiBase = devConfig?.apiBase || `${window.location.pathname.replace(/\/$/, '')}/api/locales`;
+    let cancelled = false;
 
-    fetch(apiBase)
-      .then(res => res.json())
-      .then(data => {
-        if (data.success) {
-          if (Array.isArray(data.languages) && data.languages.length > 0) {
-            setLanguages(data.languages);
-          }
-          if (Array.isArray(data.records)) {
-            const loadedItems: TranslationItem[] = data.records.map((r: any) => {
-              const item: TranslationItem = {
-                key: r.key,
-                status: 'approved',
-              };
-              if (Array.isArray(data.languages)) {
-                for (const l of data.languages) {
-                  item[l] = r[l] ?? '';
-                }
-              }
-              return item;
-            });
-            setItemsWithoutHistory(loadedItems);
-          }
-          if (data.localesDir) {
-            setProjectName(data.localesDir);
-          }
-          setIsDevDiskDirty(false);
-          setTimeout(() => {
-            isInitialDevLoadRef.current = false;
-          }, 300);
+    Promise.all([
+      loadLocalDraftAsync().catch(() => null),
+      fetch(apiBase)
+        .then(res => res.json())
+        .catch(err => {
+          console.error('Failed to load locales from Vite dev server:', err);
+          return null;
+        }),
+    ]).then(([draft, data]) => {
+      if (cancelled || !data?.success) return;
+
+      const diskLanguages: string[] =
+        Array.isArray(data.languages) && data.languages.length > 0 ? data.languages : [];
+      const loadedItems: TranslationItem[] = Array.isArray(data.records)
+        ? data.records.map((r: any) => {
+            const item: TranslationItem = {
+              key: r.key,
+              status: 'approved',
+            };
+            for (const l of diskLanguages) {
+              item[l] = r[l] ?? '';
+            }
+            return item;
+          })
+        : [];
+
+      const draftItems = draft && Array.isArray(draft.items) ? draft.items : [];
+      const compareLangs =
+        diskLanguages.length > 0 ? diskLanguages : (draft?.languages ?? []);
+      const keepDraft =
+        draftItems.length > 0 &&
+        loadedItems.length > 0 &&
+        !translationTablesMatch(draftItems, loadedItems, compareLangs);
+
+      if (keepDraft && draft) {
+        setItemsWithoutHistory(draftItems);
+        if (Array.isArray(draft.languages) && draft.languages.length > 0) {
+          setLanguages(draft.languages);
+        } else if (diskLanguages.length > 0) {
+          setLanguages(diskLanguages);
         }
-      })
-      .catch(err => {
-        console.error('Failed to load locales from Vite dev server:', err);
-      });
+        if (draft.name) {
+          setProjectName(draft.name);
+        }
+        setIsDevDiskDirty(true);
+      } else {
+        if (diskLanguages.length > 0) {
+          setLanguages(diskLanguages);
+        }
+        setItemsWithoutHistory(loadedItems);
+        if (data.localesDir) {
+          setProjectName(data.localesDir);
+        }
+        setIsDevDiskDirty(false);
+      }
+
+      setTimeout(() => {
+        isInitialDevLoadRef.current = false;
+      }, 300);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isDevMode, setItemsWithoutHistory]);
 
   // Track dev mode unsaved changes to disk
@@ -285,7 +393,7 @@ export function App() {
   // Timestamp until which all sample auto-restore or bleed-through clicks are blocked
   const exitCooldownUntilRef = useRef<number>(0);
 
-  // Auto-save draft to localStorage whenever spreadsheet data changes
+  // Auto-save draft to localStorage & IndexedDB whenever spreadsheet data changes
   useEffect(() => {
     if (isExitingRef.current) {
       clearLocalDraft();
@@ -293,6 +401,14 @@ export function App() {
     }
     if (items.length > 0) {
       saveLocalDraft(projectName, items, languages);
+      recordRecentProject({
+        format: 'jsonlink',
+        version: '1.0.0',
+        name: projectName || 'translations',
+        updatedAt: new Date().toISOString(),
+        languages,
+        items,
+      }).catch(() => {});
     } else {
       clearLocalDraft();
     }
@@ -351,6 +467,8 @@ export function App() {
   const [isTranslationMemoryOpen, setIsTranslationMemoryOpen] = useState(false);
   const [isDuplicateFinderOpen, setIsDuplicateFinderOpen] = useState(false);
   const [isIcuTesterOpen, setIsIcuTesterOpen] = useState(false);
+  const [isRecentProjectsOpen, setIsRecentProjectsOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
 
   // Live WebRTC Collaboration state
   const [isCollabModalOpen, setIsCollabModalOpen] = useState(false);
@@ -360,6 +478,7 @@ export function App() {
   // Local Folder Direct Sync state
   const [linkedDirHandle, setLinkedDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [linkedFolderName, setLinkedFolderName] = useState<string | null>(null);
+  const [linkedFolderFormat, setLinkedFolderFormat] = useState<'json' | 'arb' | 'yaml' | 'xml' | 'strings'>('json');
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [autoSync, setAutoSync] = useState<boolean>(() => {
@@ -392,6 +511,22 @@ export function App() {
       localStorage.setItem('jsonlink_auto_sync', String(enabled));
     } catch {}
   };
+
+  // Optional extra-variable warning suppression preference
+  const [ignoreExtraVariables, setIgnoreExtraVariables] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('jsonlink_ignore_extra_variables') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleIgnoreExtraVariables = useCallback((ignore: boolean) => {
+    setIgnoreExtraVariables(ignore);
+    try {
+      localStorage.setItem('jsonlink_ignore_extra_variables', String(ignore));
+    } catch {}
+  }, []);
 
   // Check for shared workspace in URL hash (#share=...) on initial load
   useEffect(() => {
@@ -536,6 +671,11 @@ export function App() {
 
       // Read files from folder
       const result = await readTranslationsFromDirectory(dirHandle);
+      if (result.primaryFormat && result.primaryFormat !== 'jsonlink') {
+        setLinkedFolderFormat(result.primaryFormat);
+      } else {
+        setLinkedFolderFormat('json');
+      }
       if (result.items.length > 0) {
         setItems(result.items);
         if (result.languages.length > 0) {
@@ -544,6 +684,10 @@ export function App() {
         if (result.projectName) {
           setProjectName(result.projectName);
         }
+        folderSnapshotRef.current = serializeTranslationSnapshot(
+          result.items,
+          result.languages.length > 0 ? result.languages : languages
+        );
       }
       setLastSyncedAt(new Date());
     } catch (err: any) {
@@ -561,14 +705,17 @@ export function App() {
       if (!hasPerm) {
         throw new Error('Permission denied');
       }
-      await writeTranslationsToDirectory(linkedDirHandle, items, languages, projectName);
+      await writeTranslationsToDirectory(linkedDirHandle, items, languages, projectName, {
+        primaryFormat: linkedFolderFormat,
+      });
+      folderSnapshotRef.current = serializeTranslationSnapshot(items, languages);
       setLastSyncedAt(new Date());
     } finally {
       setIsSyncing(false);
     }
-  }, [linkedDirHandle, items, languages, projectName]);
+  }, [linkedDirHandle, items, languages, projectName, linkedFolderFormat]);
 
-  const handleReloadFromDisk = async () => {
+  const applyReloadFromDisk = useCallback(async () => {
     if (!linkedDirHandle) return;
     setIsSyncing(true);
     try {
@@ -577,23 +724,55 @@ export function App() {
         throw new Error('Permission denied');
       }
       const result = await readTranslationsFromDirectory(linkedDirHandle);
+      if (result.primaryFormat && result.primaryFormat !== 'jsonlink') {
+        setLinkedFolderFormat(result.primaryFormat);
+      }
       if (result.items.length > 0) {
         setItems(result.items);
         if (result.languages.length > 0) {
           setLanguages(result.languages);
         }
+        folderSnapshotRef.current = serializeTranslationSnapshot(
+          result.items,
+          result.languages.length > 0 ? result.languages : languages
+        );
       }
       setLastSyncedAt(new Date());
     } finally {
       setIsSyncing(false);
     }
-  };
+  }, [linkedDirHandle, languages, setItems]);
+
+  const handleReloadFromDisk = useCallback(async (): Promise<boolean> => {
+    if (!linkedDirHandle) return false;
+    const current = serializeTranslationSnapshot(items, languages);
+    if (folderSnapshotRef.current && current !== folderSnapshotRef.current) {
+      const confirmed = await new Promise<boolean>(resolve => {
+        setConfirmDialog({
+          isOpen: true,
+          title: 'Reload from disk?',
+          description:
+            'The spreadsheet has edits that are not in the linked folder. Reloading replaces the current grid with the files on disk.',
+          confirmLabel: 'Reload from disk',
+          cancelLabel: 'Keep editing',
+          variant: 'destructive',
+          onConfirm: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      });
+      if (!confirmed) return false;
+    }
+    await applyReloadFromDisk();
+    return true;
+  }, [linkedDirHandle, items, languages, applyReloadFromDisk]);
 
   const handleDisconnectFolder = async () => {
     await clearStoredDirectoryHandle();
     setLinkedDirHandle(null);
     setLinkedFolderName(null);
+    setLinkedFolderFormat('json');
     setLastSyncedAt(null);
+    folderSnapshotRef.current = '';
   };
 
   // Auto-sync debounced (1.5s) to disk when autoSync is enabled
@@ -617,7 +796,7 @@ export function App() {
     let idleHandle: number | null = null;
     const timer = setTimeout(() => {
       const compute = () => {
-        const report = runLocalizationLinter(items, languages);
+        const report = runLocalizationLinter(items, languages, undefined, { ignoreExtraVariables });
         setLintIssueCount(report.totalIssues);
       };
       if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
@@ -632,7 +811,7 @@ export function App() {
         window.cancelIdleCallback(idleHandle);
       }
     };
-  }, [items, languages]);
+  }, [items, languages, ignoreExtraVariables]);
 
 
   // Theme toggle state with persistent localStorage storage
@@ -667,7 +846,7 @@ export function App() {
   };
 
   // Helper to determine the logical route from the URL pathname
-  type AppRoute = 'app' | 'about' | 'docs' | 'privacy' | 'terms' | 'cookies' | 'not-found';
+  type AppRoute = 'app' | 'about' | 'docs' | 'changelog' | 'privacy' | 'terms' | 'cookies' | 'not-found';
   const resolveRouteFromPath = (pathname: string): AppRoute => {
     const devBase = getDevBase();
     let path = pathname.replace(/\/+$/, '');
@@ -676,6 +855,7 @@ export function App() {
     }
     if (path === '/about') return 'about';
     if (path === '/docs') return 'docs';
+    if (path === '/changelog') return 'changelog';
     if (path === '/privacy') return 'privacy';
     if (path === '/terms') return 'terms';
     if (path === '/cookies') return 'cookies';
@@ -737,6 +917,24 @@ export function App() {
     setRoute('app');
   };
 
+  const openChangelog = () => {
+    const devBase = getDevBase();
+    const target = devBase ? `${devBase}/changelog` : '/changelog';
+    if (window.location.pathname !== target) {
+      window.history.pushState({}, '', target);
+    }
+    setRoute('changelog');
+  };
+
+  const closeChangelog = () => {
+    const devBase = getDevBase();
+    const target = devBase ? `${devBase}/` : '/';
+    if (window.location.pathname !== target) {
+      window.history.pushState({}, '', target);
+    }
+    setRoute('app');
+  };
+
   const openLegal = (tab: LegalTab = 'privacy') => {
     const devBase = getDevBase();
     const target = devBase ? `${devBase}/${tab}` : `/${tab}`;
@@ -783,13 +981,29 @@ export function App() {
     isGitHubSyncOpen ||
     isTranslationMemoryOpen ||
     isDuplicateFinderOpen ||
-    isIcuTesterOpen;
+    isIcuTesterOpen ||
+    isRecentProjectsOpen ||
+    isShortcutsOpen;
 
-  // Keyboard shortcuts: Cmd+K / Ctrl+K for Command Palette, Ctrl+Z / Ctrl+Y for Undo / Redo, Cmd+H for Find & Replace
+  // Keyboard shortcuts: Cmd+K / Ctrl+K for Command Palette, Ctrl+Z / Ctrl+Y for Undo / Redo, Cmd+H for Find & Replace, ? for Shortcuts
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       // If any modal or dialog is open, do not execute global grid shortcuts
       if (isAnyModalOpen) return;
+
+      // Keyboard Shortcuts Cheat Sheet: '?' or Cmd+/ or Ctrl+/
+      if (
+        (e.key === '?' && !e.metaKey && !e.ctrlKey) ||
+        ((e.metaKey || e.ctrlKey) && e.key === '/')
+      ) {
+        const tag = (document.activeElement?.tagName || '').toLowerCase();
+        const isTyping = tag === 'input' || tag === 'textarea';
+        if (!isTyping) {
+          e.preventDefault();
+          setIsShortcutsOpen(prev => !prev);
+          return;
+        }
+      }
 
       // Command Palette: Ctrl+K or Cmd+K
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -980,6 +1194,10 @@ export function App() {
   const handleConfirmMerge = (mode: 'merge' | 'add-only' | 'replace') => {
     if (!pendingDiff) return;
 
+    if (pendingDiff.isFreshWorkspace) {
+      setIsWorkspaceActive(true);
+    }
+
     if (mode === 'replace') {
       setItems(pendingDiff.incomingItems);
       setLanguages(pendingDiff.allIncomingLanguages);
@@ -1024,6 +1242,10 @@ export function App() {
     isExitingRef.current = false;
     let incomingItems: TranslationItem[] = [];
     let incomingLanguages: string[] = [];
+    const parsedJsonSources: Array<{
+      name: string;
+      sourcesByLang: Record<string, Record<string, KeyCollisionEntry[]>>;
+    }> = [];
 
     try {
       if (fileList.length > 0) {
@@ -1071,8 +1293,9 @@ export function App() {
               }
             }
           } catch { }
-          const parsed = parseJsonFile(text, file.name);
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
+          const parsed = parseJsonFileWithReport(text, file.name);
+          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
+          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
           incomingItems = res.items;
           incomingLanguages = res.languages;
         } else if (ext === 'json') {
@@ -1110,8 +1333,9 @@ export function App() {
               }
             } catch { }
           }
-          const parsed = parseJsonFile(text, file.name);
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
+          const parsed = parseJsonFileWithReport(text, file.name);
+          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
+          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
           incomingItems = res.items;
           incomingLanguages = res.languages;
         } else if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
@@ -1144,20 +1368,21 @@ export function App() {
           }
         } else if (ext === 'xml') {
           const text = await file.text();
-          const parsed = parseAndroidXml(text, file.name);
+          const parsed = parseAndroidXml(text, localePathFromFile(file));
           const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
           incomingItems = res.items;
           incomingLanguages = res.languages;
         } else if (ext === 'strings') {
           const text = await file.text();
-          const parsed = parseIosStrings(text, file.name);
+          const parsed = parseIosStrings(text, localePathFromFile(file));
           const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
           incomingItems = res.items;
           incomingLanguages = res.languages;
         } else if (ext === 'yaml' || ext === 'yml') {
           const text = await file.text();
-          const parsed = parseYamlFile(text, file.name);
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
+          const parsed = parseYamlFileWithReport(text, file.name);
+          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
+          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
           incomingItems = res.items;
           incomingLanguages = res.languages;
         } else if (ext === 'arb') {
@@ -1191,15 +1416,21 @@ export function App() {
         }
       }
 
-      if (items.length === 0) {
+      const keyCollisions = collectKeyCollisions(parsedJsonSources);
+
+      if (items.length === 0 && keyCollisions.length === 0) {
         // Direct initial load
         setIsWorkspaceActive(true);
         setItems(incomingItems);
         setLanguages(incomingLanguages);
       } else {
-        // Show Diff & Merge preview modal
+        // Show Diff & Merge preview modal (or fresh-workspace collision preview)
         const diff = computeDiffResult(incomingItems, incomingLanguages);
-        setPendingDiff(diff);
+        setPendingDiff({
+          ...diff,
+          keyCollisions,
+          ...(items.length === 0 ? { isFreshWorkspace: true } : {}),
+        });
         setIsDiffMergeOpen(true);
       }
     } catch (err: any) {
@@ -1393,8 +1624,7 @@ export function App() {
   };
 
   const handleBatchUpdate = (updatedSubset: TranslationItem[]) => {
-    const updatedMap = new Map(updatedSubset.map(i => [i.key, i]));
-    setItems(items.map(item => updatedMap.get(item.key) || item));
+    setItems(mergeItemSubset(items, updatedSubset));
   };
 
   const handleDeleteLanguage = (langToDelete: string) => {
@@ -1542,7 +1772,7 @@ export function App() {
     setFilterMissingLang(null);
   };
 
-  const handleResetToSample = () => {
+  const loadSampleCatalog = (recordHistory: boolean) => {
     if (isExitingRef.current || isStartingEmptyRef.current || Date.now() < exitCooldownUntilRef.current) return;
     isExitingRef.current = false;
     try {
@@ -1550,7 +1780,11 @@ export function App() {
     } catch {}
     setIsWorkspaceActive(true);
     const sample = getInitialTranslations();
-    setItemsWithoutHistory(sample.items);
+    if (recordHistory) {
+      setItems(sample.items);
+    } else {
+      setItemsWithoutHistory(sample.items);
+    }
     setLanguages(sample.languages);
     setProjectName('sample-app');
     setSearchQuery('');
@@ -1558,6 +1792,25 @@ export function App() {
     setActiveFilter('all');
     setStatusFilter('all');
     setFilterMissingLang(null);
+  };
+
+  const handleResetToSample = () => {
+    loadSampleCatalog(false);
+  };
+
+  const handleResetToSampleFromStudio = () => {
+    setConfirmDialog({
+      isOpen: true,
+      title: 'Reset to Sample Catalog',
+      description:
+        'This replaces every key in the current spreadsheet with the 32-key sample. You can undo with Cmd+Z.',
+      confirmLabel: 'Load Sample',
+      cancelLabel: 'Keep Editing',
+      variant: 'warning',
+      onConfirm: () => {
+        loadSampleCatalog(true);
+      },
+    });
   };
 
   const handleClearAll = () => {
@@ -1761,10 +2014,27 @@ export function App() {
       {
         id: 'export-dialog',
         category: 'Export',
-        title: 'Export Translations (Excel, CSV, JSON, Flutter ARB, YAML, Android, iOS, TypeScript)',
+        title: 'Export Translations (Excel, CSV, JSON, Flutter ARB, XLIFF, PO, YAML, Android, iOS, TypeScript)',
         description: 'Choose export format and download',
         icon: <FileSpreadsheet className="size-3.5" />,
         action: () => setIsExportOpen(true),
+      },
+      {
+        id: 'recent-projects',
+        category: 'History',
+        title: 'Recent Projects & History',
+        description: 'Browse and restore past localization projects from IndexedDB',
+        icon: <Clock className="size-3.5" />,
+        action: () => setIsRecentProjectsOpen(true),
+      },
+      {
+        id: 'keyboard-shortcuts',
+        category: 'Help',
+        title: 'Keyboard Shortcuts Cheat Sheet',
+        description: 'View all keyboard shortcuts and navigation hotkeys',
+        shortcut: '?',
+        icon: <Keyboard className="size-3.5" />,
+        action: () => setIsShortcutsOpen(true),
       },
       {
         id: 'user-guide',
@@ -1774,6 +2044,14 @@ export function App() {
         shortcut: 'Docs',
         icon: <BookOpen className="size-3.5" />,
         action: openDocs,
+      },
+      {
+        id: 'changelog',
+        category: 'Help',
+        title: 'Changelog & Release Notes',
+        description: 'View version history, new features, and security updates',
+        icon: <Clock className="size-3.5" />,
+        action: openChangelog,
       },
       ...(!isDevMode
         ? [
@@ -1807,6 +2085,23 @@ export function App() {
           isDark={isDark}
           onToggleTheme={toggleTheme}
           onOpenDocs={openDocs}
+          onOpenChangelog={openChangelog}
+          onOpenLegal={openLegal}
+        />
+      </Suspense>
+    );
+  }
+
+  // Dedicated Changelog page route (/changelog)
+  if (route === 'changelog') {
+    return (
+      <Suspense fallback={<PageLoadingFallback isDark={isDark} />}>
+        <ChangelogPage
+          onBack={closeChangelog}
+          isDark={isDark}
+          onToggleTheme={toggleTheme}
+          onOpenDocs={openDocs}
+          onOpenAbout={!isDevMode ? openAbout : undefined}
           onOpenLegal={openLegal}
         />
       </Suspense>
@@ -1861,7 +2156,7 @@ export function App() {
         <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
           <button
             onClick={handleLogoClick}
-            className="flex items-center gap-2 cursor-pointer hover:opacity-85 transition-opacity text-left outline-none shrink-0"
+            className="flex items-center gap-2 cursor-pointer hover:opacity-85 transition-opacity text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md shrink-0"
             title={(!isDevMode && (items.length > 0 || isWorkspaceActive)) ? "Return to Landing (with Save prompt)" : "JSON Link"}
           >
             <Logo size="md" showText={false} className="sm:hidden" />
@@ -1883,7 +2178,7 @@ export function App() {
           )}
 
           {isDevMode && (
-            <div className="hidden xs:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-mono font-bold select-none shrink-0">
+            <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 text-xs font-mono font-bold select-none shrink-0">
               <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
               <span>Dev HMR</span>
             </div>
@@ -1904,7 +2199,7 @@ export function App() {
                       setIsEditingProjectName(false);
                     }
                   }}
-                  className="h-6 px-1.5 sm:px-2 text-xs font-semibold bg-background border border-primary rounded outline-none w-20 xs:w-28 sm:w-36 md:w-44 text-foreground shadow-sm shrink-0"
+                  className="h-6 px-1.5 sm:px-2 text-xs font-semibold bg-background border border-primary rounded outline-none focus-visible:ring-2 focus-visible:ring-ring w-20 sm:w-36 md:w-44 text-foreground shadow-sm shrink-0"
                 />
               ) : (
                 <button
@@ -1915,13 +2210,13 @@ export function App() {
                   className="group flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted/80 text-xs font-semibold text-foreground transition-colors cursor-pointer min-w-0"
                   title="Click to rename project"
                 >
-                  <span className="truncate max-w-[70px] xs:max-w-[100px] sm:max-w-[150px] md:max-w-[200px]">{projectName}</span>
+                  <span className="truncate max-w-[70px] sm:max-w-[150px] md:max-w-[200px]">{projectName}</span>
                   <Pencil className="size-3 text-muted-foreground opacity-40 group-hover:opacity-100 transition-opacity shrink-0" />
                 </button>
               )}
             </div>
           ) : (
-            <span className="text-[10px] text-muted-foreground hidden lg:inline">
+            <span className="text-xs text-muted-foreground hidden lg:inline">
               — Private In-Browser Translation Workspace
             </span>
           )}
@@ -1958,7 +2253,7 @@ export function App() {
                   >
                     <AlertCircle className="size-3 shrink-0" />
                     <span>{totalMissing} missing</span>
-                    {activeFilter === 'missing' && <span className="text-[10px] bg-amber-500/20 px-1 rounded">Filtered</span>}
+                    {activeFilter === 'missing' && <span className="text-xs bg-amber-500/20 px-1 rounded">Filtered</span>}
                   </button>
                 </>
               ) : (
@@ -1975,46 +2270,17 @@ export function App() {
 
         <nav aria-label="Header Actions" className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {(items.length > 0 || isWorkspaceActive) && (
-            <CollabHeaderControl
-              isCollabConnected={Boolean(collabSession)}
-              collabPeerCount={collabPeers.length + 1}
-              onOpenCollab={() => setIsCollabModalOpen(true)}
-              localPeerProfile={localPeerProfile}
-              collabPeers={collabPeers}
-              followingPeerName={followingPeerName}
-              onFollowPeer={setFollowingPeerName}
-              onJumpToPeerCell={handleJumpToPeerCell}
-            />
-          )}
-
-          {items.length > 0 && (
-            <div className="flex items-center gap-1 border-r border-border pr-1 sm:pr-1.5 mr-0.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setIsScorecardOpen(true)}
-                className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer shadow-2xs"
-                title="Localization Health & Scorecard"
-              >
-                <Activity className="size-3.5 text-emerald-500" />
-                <span className="hidden md:inline font-medium">Scorecard</span>
-              </Button>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setIsLinterOpen(true)}
-                className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer shadow-2xs"
-                title="Localization QA & Consistency Linter"
-              >
-                <Sparkles className="size-3.5 text-amber-500" />
-                <span className="hidden md:inline font-medium">Linter</span>
-                {lintIssueCount > 0 && (
-                  <span className="text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400 px-1.5 py-0.2 rounded-full font-semibold leading-tight">
-                    {lintIssueCount}
-                  </span>
-                )}
-              </Button>
+            <div className="flex items-center border-r border-border pr-1 sm:pr-1.5 mr-0.5">
+              <CollabHeaderControl
+                isCollabConnected={Boolean(collabSession)}
+                collabPeerCount={collabPeers.length + 1}
+                onOpenCollab={() => setIsCollabModalOpen(true)}
+                localPeerProfile={localPeerProfile}
+                collabPeers={collabPeers}
+                followingPeerName={followingPeerName}
+                onFollowPeer={setFollowingPeerName}
+                onJumpToPeerCell={handleJumpToPeerCell}
+              />
             </div>
           )}
 
@@ -2025,33 +2291,12 @@ export function App() {
             </div>
           )}
 
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="h-7 px-2 sm:px-2.5 text-xs gap-1.5 cursor-pointer border-border hover:bg-accent/80 hover:border-amber-500/40 text-foreground transition-all shadow-2xs group shrink-0"
-          >
-            <a
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Star JSON Link on GitHub"
-              aria-label="Star JSON Link on GitHub"
-            >
-              <GithubIcon className="size-3.5 text-foreground shrink-0" />
-              <span className="hidden sm:inline font-medium text-xs">Star on GitHub</span>
-              <span className="sm:hidden font-medium text-xs">Star</span>
-              <Star className="size-3 text-amber-500 fill-amber-400 shrink-0 group-hover:scale-110 transition-transform" />
-            </a>
-          </Button>
-
-          {/* Docs link: Only shown on landing page, hidden in spreadsheet view */}
           {items.length === 0 && !isWorkspaceActive && (
             <Button
               asChild
-              variant="ghost"
+              variant="outline"
               size="sm"
-              className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0"
+              className="h-7 px-2 sm:px-2.5 text-xs gap-1.5 cursor-pointer border-border hover:bg-accent/80 hover:border-primary/40 text-foreground transition-all shadow-2xs shrink-0"
             >
               <a
                 href={`${getDevBase()}/docs`}
@@ -2065,6 +2310,49 @@ export function App() {
           )}
 
           <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0"
+          >
+            <a
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Star JSON Link on GitHub"
+              aria-label="Star JSON Link on GitHub"
+            >
+              <GithubIcon className="size-3.5 shrink-0" />
+              <span className="hidden sm:inline font-medium text-xs">Star</span>
+              <Star className="size-3 text-muted-foreground shrink-0" />
+            </a>
+          </Button>
+
+          {/* Recent Projects History button */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setIsRecentProjectsOpen(true)}
+            className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0"
+            title="Recent Projects History"
+          >
+            <Clock className="size-3.5" />
+            <span className="hidden xl:inline font-medium">Recent</span>
+          </Button>
+
+          {/* Keyboard Shortcuts button */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setIsShortcutsOpen(true)}
+            className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0"
+            title="Keyboard Shortcuts (?)"
+          >
+            <Keyboard className="size-3.5" />
+            <span className="hidden xl:inline font-medium">Shortcuts</span>
+          </Button>
+
+          <Button
             variant="ghost"
             size="icon"
             onClick={toggleTheme}
@@ -2076,21 +2364,32 @@ export function App() {
         </nav>
       </header>
 
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {isSyncing
+          ? 'Syncing folder to disk.'
+          : lastSyncedAt
+            ? `Folder last synced at ${lastSyncedAt.toLocaleTimeString()}.`
+            : ''}
+      </div>
+
       {/* Main Content Area */}
       {!isDevMode && !isWorkspaceActive && items.length === 0 ? (
-        <LandingPage
-          onStartEmptySheet={handleStartEmptySheet}
-          onResetToSample={() => {
-            if (isStartingEmptyRef.current || isExitingRef.current || Date.now() < exitCooldownUntilRef.current) return;
-            handleResetToSample();
-          }}
-          onDirectFiles={handleDirectFiles}
-          onOpenAbout={openAbout}
-          onOpenDocs={openDocs}
-          onOpenLegal={openLegal}
-          isDark={isDark}
-          onToggleTheme={toggleTheme}
-        />
+        <Suspense fallback={null}>
+          <LandingPage
+            onStartEmptySheet={handleStartEmptySheet}
+            onResetToSample={() => {
+              if (isStartingEmptyRef.current || isExitingRef.current || Date.now() < exitCooldownUntilRef.current) return;
+              handleResetToSample();
+            }}
+            onDirectFiles={handleDirectFiles}
+            onOpenAbout={openAbout}
+            onOpenDocs={openDocs}
+            onOpenChangelog={openChangelog}
+            onOpenLegal={openLegal}
+            isDark={isDark}
+            onToggleTheme={toggleTheme}
+          />
+        </Suspense>
       ) : (
         // Full-bleed MS Excel View: Zero outer padding, edge-to-edge spreadsheet!
         <div className="flex-1 flex flex-col w-full h-full min-h-0 overflow-hidden">
@@ -2121,7 +2420,7 @@ export function App() {
             onOpenCollab={() => setIsCollabModalOpen(true)}
             isCollabConnected={Boolean(collabSession)}
             collabPeerCount={collabPeers.length + 1}
-            onResetToSample={handleResetToSample}
+            onResetToSample={handleResetToSampleFromStudio}
             onClearAll={handleClearAll}
             hasItems={items.length > 0}
             onUndo={undo}
@@ -2133,6 +2432,7 @@ export function App() {
             onOpenFindReplace={() => setIsFindReplaceOpen(true)}
             onOpenScorecard={() => setIsScorecardOpen(true)}
             onOpenLinter={() => setIsLinterOpen(true)}
+            lintIssueCount={lintIssueCount}
             onOpenGlossary={() => setIsGlossaryOpen(true)}
             linkedFolderName={linkedFolderName}
             onOpenFolderSync={() => setIsFolderSyncOpen(true)}
@@ -2181,6 +2481,7 @@ export function App() {
           {/* Full-bleed Edge-to-Edge Spreadsheet Table */}
           <SpreadsheetTable
             items={filteredItems}
+            allItems={items}
             languages={languages}
             onUpdateCell={handleUpdateCell}
             onUpdateKey={handleUpdateKey}
@@ -2211,6 +2512,7 @@ export function App() {
               setFilterMissingLang(prev => (prev === lang ? null : lang));
             }}
             onOpenAddLanguage={() => setIsAddLanguageOpen(true)}
+            ignoreExtraVariables={ignoreExtraVariables}
           />
 
             {/* Primary actions always within reach on narrow viewports
@@ -2231,7 +2533,7 @@ export function App() {
                 </button>
                 <button
                   onClick={() => setIsSaveProjectOpen(true)}
-                  className="flex items-center justify-center gap-1.5 h-11 bg-emerald-600 text-xs font-semibold text-white active:bg-emerald-700 cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 h-11 bg-primary text-xs font-semibold text-primary-foreground active:bg-primary/90 cursor-pointer"
                 >
                   <Save className="size-3.5" /> Save
                 </button>
@@ -2395,6 +2697,8 @@ export function App() {
           onTranslateMissing={(targetLang) => {
             handleOpenAiTranslate(targetLang);
           }}
+          ignoreExtraVariables={ignoreExtraVariables}
+          onToggleIgnoreExtraVariables={handleToggleIgnoreExtraVariables}
         />
 
         {/* Standalone AI Translation Glossary & Termbase */}
@@ -2413,6 +2717,8 @@ export function App() {
           onJumpToCell={(key) => {
             setSearchQuery(key);
           }}
+          ignoreExtraVariables={ignoreExtraVariables}
+          onToggleIgnoreExtraVariables={handleToggleIgnoreExtraVariables}
         />
 
         {/* Local Folder Direct Sync Modal */}
@@ -2480,6 +2786,23 @@ export function App() {
             handleStartCollabSession(roomId, password, userName, true)
           }
           onEndSession={handleEndCollabSession}
+        />
+
+        {/* Recent Projects & History Modal */}
+        <RecentProjectsModal
+          isOpen={isRecentProjectsOpen}
+          onClose={() => setIsRecentProjectsOpen(false)}
+          onOpenProject={(proj) => {
+            setItemsWithoutHistory(proj.items || []);
+            setLanguages(proj.languages && proj.languages.length > 0 ? proj.languages : ['en']);
+            setProjectName(proj.name || 'translations');
+          }}
+        />
+
+        {/* Keyboard Shortcuts Cheat Sheet Modal */}
+        <ShortcutsModal
+          isOpen={isShortcutsOpen}
+          onClose={() => setIsShortcutsOpen(false)}
         />
       </Suspense>
     </div>

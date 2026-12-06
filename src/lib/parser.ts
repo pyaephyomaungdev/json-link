@@ -1,26 +1,135 @@
 import { TranslationItem } from '@/types';
 
+export interface KeyCollisionEntry {
+  pointer: string;
+  value: string;
+  fileName?: string;
+}
+
+export interface KeyCollisionWarning {
+  key: string;
+  lang: string;
+  fileName?: string;
+  entries: KeyCollisionEntry[];
+  kept: KeyCollisionEntry;
+}
+
+export interface ParsedJsonResult {
+  data: { [langCode: string]: Record<string, string> };
+  collisions: KeyCollisionWarning[];
+  sourcesByLang: { [langCode: string]: Record<string, KeyCollisionEntry[]> };
+}
+
+function escapeJsonPointerSegment(segment: string): string {
+  return segment.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+/**
+ * Flattens a nested JavaScript object into dot notation while tracking
+ * exact RFC 6901 JSON Pointer source paths and detecting key collisions.
+ */
+export function flattenObjectWithCollisions(
+  obj: Record<string, any>,
+  options: { prefix?: string; pointerPrefix?: string } = {}
+): {
+  flat: Record<string, string>;
+  sources: Record<string, KeyCollisionEntry[]>;
+  collisions: KeyCollisionWarning[];
+} {
+  const flat: Record<string, string> = {};
+  const sources: Record<string, KeyCollisionEntry[]> = {};
+
+  function walk(currentObj: Record<string, any>, prefix: string, pointerPrefix: string): void {
+    for (const [key, value] of Object.entries(currentObj)) {
+      const newKey = prefix ? `${prefix}.${key}` : key;
+      const pointer = `${pointerPrefix}/${escapeJsonPointerSegment(key)}`;
+
+      if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        walk(value, newKey, pointer);
+      } else {
+        let stringValue: string;
+        if (Array.isArray(value)) {
+          stringValue = JSON.stringify(value);
+        } else if (value !== undefined && value !== null) {
+          stringValue = String(value);
+        } else {
+          stringValue = '';
+        }
+
+        flat[newKey] = stringValue;
+        if (!sources[newKey]) {
+          sources[newKey] = [];
+        }
+        sources[newKey].push({ pointer, value: stringValue });
+      }
+    }
+  }
+
+  walk(obj, options.prefix ?? '', options.pointerPrefix ?? '');
+
+  const collisions: KeyCollisionWarning[] = [];
+  for (const [key, entries] of Object.entries(sources)) {
+    if (new Set(entries.map(e => e.pointer)).size > 1) {
+      collisions.push({
+        key,
+        lang: '',
+        entries,
+        kept: entries[entries.length - 1],
+      });
+    }
+  }
+
+  return { flat, sources, collisions };
+}
+
 /**
  * Flattens a nested JavaScript object into dot notation.
  * e.g. { auth: { signin: { title: "Hello" } } } => { "auth.signin.title": "Hello" }
  */
 export function flattenObject(obj: Record<string, any>, prefix = ''): Record<string, string> {
-  const result: Record<string, string> = {};
+  return flattenObjectWithCollisions(obj, { prefix }).flat;
+}
 
-  for (const [key, value] of Object.entries(obj)) {
-    const newKey = prefix ? `${prefix}.${key}` : key;
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      Object.assign(result, flattenObject(value, newKey));
-    } else if (Array.isArray(value)) {
-      result[newKey] = JSON.stringify(value);
-    } else if (value !== undefined && value !== null) {
-      result[newKey] = String(value);
-    } else {
-      result[newKey] = '';
+export interface NestedKeyConflict {
+  parentKey: string;
+  childKeys: string[];
+}
+
+/**
+ * Detects prefix/leaf key collisions that cannot both be represented in a nested object
+ * (e.g. both "checkout" and "checkout.title" exist in the same workspace).
+ */
+export function detectNestedKeyConflicts(keys: string[]): NestedKeyConflict[] {
+  const validKeys = new Set<string>();
+  for (const key of keys) {
+    const segments = key.split('.');
+    if (segments.some(s => s === '__proto__' || s === 'constructor' || s === 'prototype')) {
+      continue;
+    }
+    validKeys.add(key);
+  }
+
+  const conflictMap = new Map<string, Set<string>>();
+  for (const key of validKeys) {
+    if (!key.includes('.')) continue;
+    const segments = key.split('.');
+    for (let i = 1; i < segments.length; i++) {
+      const prefix = segments.slice(0, i).join('.');
+      if (validKeys.has(prefix)) {
+        let children = conflictMap.get(prefix);
+        if (!children) {
+          children = new Set<string>();
+          conflictMap.set(prefix, children);
+        }
+        children.add(key);
+      }
     }
   }
 
-  return result;
+  return Array.from(conflictMap.entries()).map(([parentKey, childSet]) => ({
+    parentKey,
+    childKeys: Array.from(childSet),
+  }));
 }
 
 /**
@@ -43,6 +152,10 @@ export function unflattenObject(flatObj: Record<string, string>): Record<string,
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
       if (i === keys.length - 1) {
+        if (current[k] && typeof current[k] === 'object' && !Array.isArray(current[k])) {
+          // Preserve existing nested subtree instead of overwriting with a leaf string
+          continue;
+        }
         current[k] = value;
       } else {
         if (!current[k] || typeof current[k] !== 'object' || Array.isArray(current[k])) {
@@ -57,11 +170,36 @@ export function unflattenObject(flatObj: Record<string, string>): Record<string,
 }
 
 /**
- * Infer language code from filename (e.g., "my.json" -> "my", "en_US.json" -> "en", "strings-burmese.json" -> "my")
+ * Infer language code from a filename or relative path.
+ * Understands Android `values[-xx]` folders and iOS `xx.lproj` directories.
  */
 export function inferLanguageFromFilename(filename: string): string {
-  const baseName = filename.replace(/\.[^/.]+$/, '').toLowerCase();
-  
+  const normalized = filename.replace(/\\/g, '/');
+  const parts = normalized.split('/');
+  const filePart = parts[parts.length - 1] || filename;
+  const baseName = filePart.replace(/\.[^/.]+$/, '').toLowerCase();
+
+  for (const part of parts) {
+    const lprojMatch = part.match(/^([a-z]{2,3}(?:[-_][a-zA-Z0-9]{2,4})?)\.lproj$/i);
+    if (lprojMatch) {
+      return lprojMatch[1].toLowerCase().replace('_', '-');
+    }
+  }
+
+  for (const part of parts) {
+    const androidMatch = part.match(/^values-([a-z]{2,3}(?:[-_][a-zA-Z0-9]{2,4})?)$/i);
+    if (androidMatch) {
+      return androidMatch[1].toLowerCase().replace('_', '-');
+    }
+  }
+
+  if (
+    parts.some(part => part.toLowerCase() === 'values') &&
+    /^(strings|localizable)$/i.test(baseName)
+  ) {
+    return 'en';
+  }
+
   // Specific known language aliases
   if (baseName.includes('burmese') || baseName === 'my' || baseName.endsWith('_my') || baseName.endsWith('-my')) return 'my';
   if (baseName.includes('english') || baseName === 'en' || baseName.endsWith('_en') || baseName.endsWith('-en')) return 'en';
@@ -75,18 +213,57 @@ export function inferLanguageFromFilename(filename: string): string {
     return match[1].toLowerCase().replace('_', '-');
   }
 
+  if (/^(strings|localizable)$/i.test(baseName)) {
+    return 'en';
+  }
+
   return baseName;
 }
 
+export function localePathFromFile(file: Pick<File, 'name'> & { webkitRelativePath?: string }): string {
+  const relative = file.webkitRelativePath;
+  if (typeof relative === 'string' && relative.trim()) {
+    return relative;
+  }
+  return file.name;
+}
+
+export function translationItemsToLangMap(
+  items: TranslationItem[],
+  languages: string[]
+): { [langCode: string]: Record<string, string> } {
+  const result: { [langCode: string]: Record<string, string> } = {};
+  for (const lang of languages) {
+    result[lang] = {};
+    for (const item of items) {
+      result[lang][item.key] = item[lang] || '';
+    }
+  }
+  return result;
+}
+
+const LOOKS_LIKE_LANG = /^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/i;
+
 /**
- * Parses a JSON string which might be:
- * 1. Single language flat or nested { "key": "value" }
- * 2. Multi-language root object { "en": { ... }, "my": { ... } }
+ * If a single-language parse used a generic filename (`strings.xml`), remap it to a path hint.
  */
-export function parseJsonFile(
+export function applyLanguageHint(
+  langData: { [langCode: string]: Record<string, string> },
+  hint?: string | null
+): { [langCode: string]: Record<string, string> } {
+  if (!hint) return langData;
+  const langs = Object.keys(langData);
+  if (langs.length !== 1) return langData;
+  const current = langs[0];
+  if (current.toLowerCase() === hint.toLowerCase()) return langData;
+  if (LOOKS_LIKE_LANG.test(current)) return langData;
+  return { [hint]: langData[current] };
+}
+
+export function parseJsonFileWithReport(
   content: string,
   filename: string
-): { [langCode: string]: Record<string, string> } {
+): ParsedJsonResult {
   const parsed = JSON.parse(content);
   if (typeof parsed !== 'object' || parsed === null) {
     throw new Error('Invalid JSON structure: Root must be an object.');
@@ -96,30 +273,56 @@ export function parseJsonFile(
 
   // Check if it's a .jsonlink project export file
   if (parsed.format === 'jsonlink' && Array.isArray(parsed.items)) {
-    const result: { [langCode: string]: Record<string, string> } = {};
+    const data: { [langCode: string]: Record<string, string> } = {};
     const langs: string[] = Array.isArray(parsed.languages) ? parsed.languages : ['en', 'my'];
     for (const lang of langs) {
-      result[lang] = {};
+      data[lang] = {};
       for (const item of parsed.items) {
         if (item && item.key) {
-          result[lang][item.key] = item[lang] || '';
+          data[lang][item.key] = item[lang] || '';
         }
       }
     }
-    return result;
+    return { data, collisions: [], sourcesByLang: {} };
   }
 
   // Check if root keys are language codes like "en", "my", "fr", "es", "zh", "ja", "th"
   const potentialLangCodes = keys.filter(k => /^[a-z]{2}(-[A-Z]{2})?$/i.test(k));
   const isMultiLangRoot = potentialLangCodes.length >= 2 && potentialLangCodes.length === keys.length;
 
-  const result: { [langCode: string]: Record<string, string> } = {};
+  const data: { [langCode: string]: Record<string, string> } = {};
+  const sourcesByLang: { [langCode: string]: Record<string, KeyCollisionEntry[]> } = {};
+  const collisions: KeyCollisionWarning[] = [];
+
+  const recordFlattened = (langCode: string, obj: Record<string, any>, pointerPrefix: string) => {
+    const { flat, sources, collisions: rawCollisions } = flattenObjectWithCollisions(obj, {
+      pointerPrefix,
+    });
+    data[langCode] = flat;
+
+    const annotatedSources: Record<string, KeyCollisionEntry[]> = {};
+    for (const [k, entries] of Object.entries(sources)) {
+      annotatedSources[k] = entries.map(e => ({ ...e, fileName: filename }));
+    }
+    sourcesByLang[langCode] = annotatedSources;
+
+    for (const c of rawCollisions) {
+      const annotatedEntries = c.entries.map(e => ({ ...e, fileName: filename }));
+      collisions.push({
+        key: c.key,
+        lang: langCode,
+        fileName: filename,
+        entries: annotatedEntries,
+        kept: annotatedEntries[annotatedEntries.length - 1],
+      });
+    }
+  };
 
   if (isMultiLangRoot) {
     // Multi language root
     for (const lang of keys) {
       if (typeof parsed[lang] === 'object' && parsed[lang] !== null) {
-        result[lang.toLowerCase()] = flattenObject(parsed[lang]);
+        recordFlattened(lang.toLowerCase(), parsed[lang], `/${escapeJsonPointerSegment(lang)}`);
       }
     }
   } else if (
@@ -131,14 +334,76 @@ export function parseJsonFile(
   ) {
     // Single language root (e.g. { "en": { "hello": "world" } })
     const singleLang = keys[0].toLowerCase();
-    result[singleLang] = flattenObject(parsed[keys[0]]);
+    recordFlattened(singleLang, parsed[keys[0]], `/${escapeJsonPointerSegment(keys[0])}`);
   } else {
     // Single language file
     const inferredLang = inferLanguageFromFilename(filename);
-    result[inferredLang] = flattenObject(parsed);
+    recordFlattened(inferredLang, parsed, '');
   }
 
-  return result;
+  return { data, collisions, sourcesByLang };
+}
+
+/**
+ * Aggregates key collisions across one or more parsed JSON files for the same language.
+ * Distinct JSON Pointer paths collapsing to the same flattened key are reported,
+ * while identical pointers across separate files (normal overrides) are not flagged.
+ */
+export function collectKeyCollisions(
+  files: Array<{
+    name: string;
+    sourcesByLang?: Record<string, Record<string, KeyCollisionEntry[]>>;
+  }>
+): KeyCollisionWarning[] {
+  const byLangAndKey = new Map<string, { lang: string; key: string; entries: KeyCollisionEntry[] }>();
+
+  for (const file of files) {
+    if (!file.sourcesByLang) continue;
+    for (const [lang, keyMap] of Object.entries(file.sourcesByLang)) {
+      for (const [key, entries] of Object.entries(keyMap)) {
+        const mapKey = `${lang}\0${key}`;
+        let bucket = byLangAndKey.get(mapKey);
+        if (!bucket) {
+          bucket = { lang, key, entries: [] };
+          byLangAndKey.set(mapKey, bucket);
+        }
+        for (const entry of entries) {
+          bucket.entries.push({
+            ...entry,
+            fileName: entry.fileName ?? file.name,
+          });
+        }
+      }
+    }
+  }
+
+  const warnings: KeyCollisionWarning[] = [];
+  for (const { lang, key, entries } of byLangAndKey.values()) {
+    if (new Set(entries.map(e => e.pointer)).size > 1) {
+      const distinctFiles = new Set(entries.map(e => e.fileName).filter(Boolean));
+      warnings.push({
+        key,
+        lang,
+        fileName: distinctFiles.size === 1 ? Array.from(distinctFiles)[0] : undefined,
+        entries,
+        kept: entries[entries.length - 1],
+      });
+    }
+  }
+
+  return warnings;
+}
+
+/**
+ * Parses a JSON string which might be:
+ * 1. Single language flat or nested { "key": "value" }
+ * 2. Multi-language root object { "en": { ... }, "my": { ... } }
+ */
+export function parseJsonFile(
+  content: string,
+  filename: string
+): { [langCode: string]: Record<string, string> } {
+  return parseJsonFileWithReport(content, filename).data;
 }
 
 /**
@@ -193,6 +458,41 @@ export function mergeTranslations(
     items: mergedItems,
     languages: allLangs,
   };
+}
+
+type BatchRow = TranslationItem & { __sourceKey?: string };
+
+/**
+ * Apply a subset of edited rows onto the full catalog, matching by original key
+ * so multi-cell paste can rename keys without dropping the row.
+ */
+export function mergeItemSubset(
+  existingItems: TranslationItem[],
+  updatedSubset: TranslationItem[]
+): TranslationItem[] {
+  const updatedMap = new Map<string, TranslationItem>();
+  for (const row of updatedSubset) {
+    const sourceKey = (row as BatchRow).__sourceKey ?? row.key;
+    const { __sourceKey: _drop, ...clean } = row as BatchRow;
+    updatedMap.set(sourceKey, clean);
+  }
+
+  const next = existingItems.map(item => updatedMap.get(item.key) ?? item);
+  const seen = new Set<string>();
+  return next.map(item => {
+    if (!seen.has(item.key)) {
+      seen.add(item.key);
+      return item;
+    }
+    let n = 1;
+    let candidate = `${item.key}_${n}`;
+    while (seen.has(candidate)) {
+      n += 1;
+      candidate = `${item.key}_${n}`;
+    }
+    seen.add(candidate);
+    return { ...item, key: candidate };
+  });
 }
 
 /**
@@ -332,22 +632,34 @@ export function parseIosStrings(
 }
 
 /**
- * Parses simple or indented YAML key-value pairs into { [langCode]: { key: value } }
+ * Parses simple or indented YAML key-value pairs while tracking RFC 6901 pointer paths
+ * and detecting flattened-key collisions (e.g. nested `checkout.title` vs literal `checkout.title`).
  */
-export function parseYamlFile(
+export function parseYamlFileWithReport(
   content: string,
   filename: string
-): { [langCode: string]: Record<string, string> } {
+): ParsedJsonResult {
   const lines = content.split('\n');
   const flat: Record<string, string> = {};
+  const rawSources: Record<string, KeyCollisionEntry[]> = {};
   const stack: { indent: number; key: string }[] = [];
-  let multilineKey: string | null = null;
+  let multilineSegments: string[] | null = null;
   let multilineIndent = 0;
   const multilineLines: string[] = [];
 
+  const recordEntry = (segments: string[], value: string) => {
+    const fullKey = segments.join('.');
+    const pointer = '/' + segments.map(escapeJsonPointerSegment).join('/');
+    flat[fullKey] = value;
+    if (!rawSources[fullKey]) {
+      rawSources[fullKey] = [];
+    }
+    rawSources[fullKey].push({ pointer, value, fileName: filename });
+  };
+
   for (const rawLine of lines) {
     // Check if we are collecting multiline scalar
-    if (multilineKey !== null) {
+    if (multilineSegments !== null) {
       const lineIndent = rawLine.search(/\S/);
       if (lineIndent > multilineIndent) {
         multilineLines.push(rawLine.trim());
@@ -356,8 +668,8 @@ export function parseYamlFile(
         multilineLines.push('');
         continue;
       } else {
-        flat[multilineKey] = multilineLines.join('\n').trimEnd();
-        multilineKey = null;
+        recordEntry(multilineSegments, multilineLines.join('\n').trimEnd());
+        multilineSegments = null;
         multilineLines.length = 0;
       }
     }
@@ -381,8 +693,7 @@ export function parseYamlFile(
 
     if (/^(\||>)[-+]?$/.test(valPart)) {
       // It's a multiline block scalar (e.g. |- or >)
-      const fullKey = [...stack.map(s => s.key), keyPart].join('.');
-      multilineKey = fullKey;
+      multilineSegments = [...stack.map(s => s.key), keyPart];
       multilineIndent = indent;
       multilineLines.length = 0;
     } else if (valPart === '') {
@@ -396,16 +707,18 @@ export function parseYamlFile(
       ) {
         valPart = valPart.slice(1, -1);
       }
-      const fullKey = [...stack.map(s => s.key), keyPart].join('.');
-      flat[fullKey] = valPart;
+      recordEntry([...stack.map(s => s.key), keyPart], valPart);
     }
   }
 
-  if (multilineKey !== null) {
-    flat[multilineKey] = multilineLines.join('\n').trimEnd();
+  if (multilineSegments !== null) {
+    recordEntry(multilineSegments, multilineLines.join('\n').trimEnd());
   }
 
-  const inferred = inferLanguageFromFilename(filename);
+  let targetLang = inferLanguageFromFilename(filename);
+  let finalFlat: Record<string, string> = flat;
+  let finalSources: Record<string, KeyCollisionEntry[]> = rawSources;
+
   // Check if all keys start with a single top-level lang code (e.g. en.auth.login)
   const allKeys = Object.keys(flat);
   if (allKeys.length > 0) {
@@ -415,15 +728,49 @@ export function parseYamlFile(
       allKeys.every(k => k.startsWith(firstSegment + '.'))
     ) {
       const stripped: Record<string, string> = {};
+      const strippedSources: Record<string, KeyCollisionEntry[]> = {};
       const prefixLen = firstSegment.length + 1;
       for (const k of allKeys) {
-        stripped[k.slice(prefixLen)] = flat[k];
+        const shortKey = k.slice(prefixLen);
+        stripped[shortKey] = flat[k];
+        if (rawSources[k]) {
+          strippedSources[shortKey] = rawSources[k];
+        }
       }
-      return { [firstSegment.toLowerCase()]: stripped };
+      targetLang = firstSegment.toLowerCase();
+      finalFlat = stripped;
+      finalSources = strippedSources;
     }
   }
 
-  return { [inferred]: flat };
+  const collisions: KeyCollisionWarning[] = [];
+  for (const [key, entries] of Object.entries(finalSources)) {
+    if (new Set(entries.map(e => e.pointer)).size > 1) {
+      collisions.push({
+        key,
+        lang: targetLang,
+        fileName: filename,
+        entries,
+        kept: entries[entries.length - 1],
+      });
+    }
+  }
+
+  return {
+    data: { [targetLang]: finalFlat },
+    collisions,
+    sourcesByLang: { [targetLang]: finalSources },
+  };
+}
+
+/**
+ * Parses simple or indented YAML key-value pairs into { [langCode]: { key: value } }
+ */
+export function parseYamlFile(
+  content: string,
+  filename: string
+): { [langCode: string]: Record<string, string> } {
+  return parseYamlFileWithReport(content, filename).data;
 }
 
 /**
@@ -495,3 +842,159 @@ export function parseArbFile(
   return { items, languages: [lang] };
 }
 
+/**
+ * Parses XLIFF (XML Localization Interchange File Format, 1.2 and 2.0) content.
+ * Extracts translation units with key, source, and target.
+ */
+export function parseXliffFile(
+  content: string,
+  filename: string
+): { [langCode: string]: Record<string, string> } {
+  const result: Record<string, string> = {};
+
+  // Infer target language from file attributes or filename
+  let targetLang = '';
+  const langMatch =
+    content.match(/target-language=["']([^"']+)["']/i) ||
+    content.match(/trgLang=["']([^"']+)["']/i);
+  if (langMatch) {
+    targetLang = langMatch[1].toLowerCase().replace('_', '-');
+  } else {
+    targetLang = inferLanguageFromFilename(filename);
+  }
+
+  const entityMap: Record<string, string> = {
+    '&lt;': '<',
+    '&gt;': '>',
+    '&amp;': '&',
+    '&quot;': '"',
+    '&apos;': "'",
+  };
+  const decodeXml = (s: string) =>
+    s.replace(/&(?:lt|gt|amp|quot|apos);/g, m => entityMap[m] || m);
+
+  // 1. Support XLIFF 1.2: <trans-unit id="key"> ... <target>text</target> ... </trans-unit>
+  const transUnitRegex = /<trans-unit\s+[^>]*?id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/trans-unit>/gi;
+  let match;
+  let foundUnits = false;
+
+  while ((match = transUnitRegex.exec(content)) !== null) {
+    foundUnits = true;
+    const key = match[1].trim();
+    const unitBody = match[2];
+
+    const targetMatch = unitBody.match(/<target[^>]*>([\s\S]*?)<\/target>/i);
+    const sourceMatch = unitBody.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+
+    const val = targetMatch ? targetMatch[1] : sourceMatch ? sourceMatch[1] : '';
+    result[key] = decodeXml(val.trim());
+  }
+
+  // 2. Support XLIFF 2.0: <unit id="key"> ... <segment> ... <target>text</target> </segment> </unit>
+  if (!foundUnits) {
+    const unit2Regex = /<unit\s+[^>]*?id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/unit>/gi;
+    while ((match = unit2Regex.exec(content)) !== null) {
+      const key = match[1].trim();
+      const unitBody = match[2];
+
+      const targetMatch = unitBody.match(/<target[^>]*>([\s\S]*?)<\/target>/i);
+      const sourceMatch = unitBody.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+
+      const val = targetMatch ? targetMatch[1] : sourceMatch ? sourceMatch[1] : '';
+      result[key] = decodeXml(val.trim());
+    }
+  }
+
+  return { [targetLang]: result };
+}
+
+/**
+ * Parses GNU gettext (.po / .pot) translation file content into { [langCode]: { key: value } }.
+ * Robustly parses multi-line strings, escaped quotes, and msgid / msgstr pairs.
+ */
+export function parsePoFile(
+  content: string,
+  filename: string
+): { [langCode: string]: Record<string, string> } {
+  const result: Record<string, string> = {};
+
+  // Infer target language from header or filename
+  let targetLang = "";
+  const langHeaderMatch = content.match(/"Language:\\s*([a-zA-Z0-9_-]+)/i);
+  if (langHeaderMatch) {
+    targetLang = langHeaderMatch[1].toLowerCase().replace("_", "-");
+  } else {
+    targetLang = inferLanguageFromFilename(filename);
+  }
+
+  const lines = content.split(/\r?\n/);
+  let currentKey = "";
+  let currentVal = "";
+  let mode: "none" | "msgid" | "msgstr" = "none";
+  let pendingKeyRef = "";
+  let isKeyFromRef = false;
+
+  const unescapePo = (s: string) =>
+    s
+      .replace(/\\"/g, "\"")
+      .replace(/\\n/g, "\n")
+      .replace(/\\t/g, "\t")
+      .replace(/\\\\/g, "\\");
+
+  const flush = () => {
+    if (currentKey && currentKey.trim()) {
+      result[currentKey] = currentVal;
+    }
+    currentKey = "";
+    currentVal = "";
+    isKeyFromRef = false;
+    mode = "none";
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+
+    if (trimmed.startsWith("#")) {
+      if (trimmed.startsWith("#:")) {
+        const ref = trimmed.slice(2).trim();
+        if (ref) {
+          pendingKeyRef = ref;
+        }
+      }
+      continue;
+    }
+
+    if (trimmed.startsWith("msgid ")) {
+      flush();
+      mode = "msgid";
+      const m = trimmed.match(/^msgid\s+"(.*)"$/);
+      if (m) {
+        const rawMsgid = unescapePo(m[1]);
+        isKeyFromRef = Boolean(pendingKeyRef);
+        currentKey = pendingKeyRef || rawMsgid;
+        pendingKeyRef = "";
+      }
+    } else if (trimmed.startsWith("msgstr ")) {
+      mode = "msgstr";
+      const m = trimmed.match(/^msgstr\s+"(.*)"$/);
+      if (m) {
+        currentVal = unescapePo(m[1]);
+      }
+    } else if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+      const valStr = unescapePo(trimmed.slice(1, -1));
+      if (mode === "msgid") {
+        if (!isKeyFromRef) {
+          currentKey += valStr;
+        }
+      } else if (mode === "msgstr") {
+        currentVal += valStr;
+      }
+    }
+  }
+  flush();
+
+  return { [targetLang]: result };
+}
