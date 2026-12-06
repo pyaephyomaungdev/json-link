@@ -42,6 +42,20 @@ describe('translationEngine.ts (Deep Module Interface)', () => {
       expect(result.issues.some(i => i.category === 'variable-mismatch')).toBe(true);
     });
 
+    it('warns on extra variables by default and suppresses when ignoreExtraVariables is true', () => {
+      const result = inspectTranslation('Found {count} items', '找到 {count} 条 {extra}');
+      expect(result.validation.isValid).toBe(true);
+      expect(result.validation.extraVariables).toEqual(['{extra}']);
+      const extraIssue = result.issues.find(i => i.id === 'variable-extra');
+      expect(extraIssue).toBeDefined();
+      expect(extraIssue!.severity).toBe('warning');
+
+      const ignored = inspectTranslation('Found {count} items', '找到 {count} 条 {extra}', {
+        ignoreExtraVariables: true,
+      });
+      expect(ignored.issues.some(i => i.id === 'variable-extra')).toBe(false);
+    });
+
     it('identifies placeholder-only translations from AI fill', () => {
       const result = inspectTranslation('User profile', '{user}');
       expect(result.effectiveState).toBe('placeholder_only');

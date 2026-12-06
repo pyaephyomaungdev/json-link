@@ -2,9 +2,14 @@ import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
 import {
   flattenObject,
+  flattenObjectWithCollisions,
   unflattenObject,
+  detectNestedKeyConflicts,
   inferLanguageFromFilename,
   parseJsonFile,
+  parseJsonFileWithReport,
+  parseYamlFileWithReport,
+  collectKeyCollisions,
   mergeTranslations,
   parseAndroidXml,
   parseIosStrings,
@@ -104,6 +109,30 @@ describe('parser.ts', () => {
       expect(res).toEqual({ normal: { key: 'safe' } });
       expect(({} as any).polluted).toBeUndefined();
       expect(({} as any).hacked).toBeUndefined();
+    });
+
+    it('preserves nested subtree when a parent key also exists regardless of order', () => {
+      const parentFirst = unflattenObject({
+        checkout: 'Parent label',
+        'checkout.title': 'Title',
+      });
+      const childFirst = unflattenObject({
+        'checkout.title': 'Title',
+        checkout: 'Parent label',
+      });
+      expect(parentFirst).toEqual({ checkout: { title: 'Title' } });
+      expect(childFirst).toEqual({ checkout: { title: 'Title' } });
+    });
+  });
+
+  describe('detectNestedKeyConflicts', () => {
+    it('detects prefix/leaf conflicts for nested export and returns empty for clean keys', () => {
+      expect(
+        detectNestedKeyConflicts(['checkout', 'checkout.title', 'checkout.submit', 'save'])
+      ).toEqual([
+        { parentKey: 'checkout', childKeys: ['checkout.title', 'checkout.submit'] },
+      ]);
+      expect(detectNestedKeyConflicts(['checkout.title', 'checkout.submit', 'save'])).toEqual([]);
     });
   });
 
@@ -258,6 +287,156 @@ describe('parser.ts', () => {
       expect(res.en['auth.login']).toBe('Log In');
       // Should NOT have 'en.auth.login'
       expect(res.en['en.auth.login']).toBeUndefined();
+    });
+  });
+
+  describe('JSON Pointer collision detection', () => {
+    it('detects literal dotted key vs nested path collision in encounter order', () => {
+      const input = {
+        checkout: { title: 'Nested label' },
+        'checkout.title': 'Literal label',
+        save: 'Save control',
+      };
+      const result = flattenObjectWithCollisions(input);
+      expect(result.flat).toEqual({
+        'checkout.title': 'Literal label',
+        save: 'Save control',
+      });
+      expect(result.collisions).toHaveLength(1);
+      expect(result.collisions[0].key).toBe('checkout.title');
+      expect(result.collisions[0].entries).toEqual([
+        { pointer: '/checkout/title', value: 'Nested label' },
+        { pointer: '/checkout.title', value: 'Literal label' },
+      ]);
+      expect(result.collisions[0].kept).toEqual({
+        pointer: '/checkout.title',
+        value: 'Literal label',
+      });
+    });
+
+    it('detects collision when property order is reversed and keeps the nested value', () => {
+      const input = {
+        'checkout.title': 'Literal label',
+        checkout: { title: 'Nested label' },
+        save: 'Save control',
+      };
+      const result = flattenObjectWithCollisions(input);
+      expect(result.flat['checkout.title']).toBe('Nested label');
+      expect(result.collisions).toHaveLength(1);
+      expect(result.collisions[0].entries).toEqual([
+        { pointer: '/checkout.title', value: 'Literal label' },
+        { pointer: '/checkout/title', value: 'Nested label' },
+      ]);
+      expect(result.collisions[0].kept).toEqual({
+        pointer: '/checkout/title',
+        value: 'Nested label',
+      });
+    });
+
+    it('escapes ~ and / in JSON Pointer segments per RFC 6901', () => {
+      const result = flattenObjectWithCollisions({
+        'a~b': { 'c/d': 'Escaped value' },
+        'a~b.c/d': 'Flat value',
+      });
+      expect(result.collisions).toHaveLength(1);
+      expect(result.collisions[0].entries.map(e => e.pointer)).toEqual([
+        '/a~0b/c~1d',
+        '/a~0b.c~1d',
+      ]);
+    });
+
+    it('parseJsonFileWithReport annotates lang and fileName for single and multi-lang files', () => {
+      const singleJson = JSON.stringify({
+        checkout: { title: 'Nested label' },
+        'checkout.title': 'Literal label',
+      });
+      const singleReport = parseJsonFileWithReport(singleJson, 'en.json');
+      expect(singleReport.collisions).toHaveLength(1);
+      expect(singleReport.collisions[0].lang).toBe('en');
+      expect(singleReport.collisions[0].fileName).toBe('en.json');
+
+      const multiJson = JSON.stringify({
+        en: {
+          checkout: { title: 'Nested' },
+          'checkout.title': 'Literal',
+        },
+        my: {
+          save: 'သိမ်းမည်',
+        },
+      });
+      const multiReport = parseJsonFileWithReport(multiJson, 'translations.json');
+      expect(multiReport.collisions).toHaveLength(1);
+      expect(multiReport.collisions[0].lang).toBe('en');
+      expect(multiReport.collisions[0].entries.map(e => e.pointer)).toEqual([
+        '/en/checkout/title',
+        '/en/checkout.title',
+      ]);
+    });
+
+    it('collectKeyCollisions flags flat vs nested across separate files for the same language without false positives', () => {
+      const nested = parseJsonFileWithReport(
+        JSON.stringify({ checkout: { title: 'Nested label' } }),
+        'nested_en.json'
+      );
+      const flat = parseJsonFileWithReport(
+        JSON.stringify({ 'checkout.title': 'Literal label' }),
+        'flat_en.json'
+      );
+      const samePointerOverride = parseJsonFileWithReport(
+        JSON.stringify({ checkout: { title: 'Updated nested' } }),
+        'override_en.json'
+      );
+
+      // Different pointers across two files -> collision
+      const crossFileCollisions = collectKeyCollisions([
+        { name: 'nested_en.json', sourcesByLang: nested.sourcesByLang },
+        { name: 'flat_en.json', sourcesByLang: flat.sourcesByLang },
+      ]);
+      expect(crossFileCollisions).toHaveLength(1);
+      expect(crossFileCollisions[0].fileName).toBeUndefined();
+      expect(crossFileCollisions[0].entries).toEqual([
+        { pointer: '/checkout/title', value: 'Nested label', fileName: 'nested_en.json' },
+        { pointer: '/checkout.title', value: 'Literal label', fileName: 'flat_en.json' },
+      ]);
+
+      // Identical pointer across two files -> normal override, no collision
+      const noCollision = collectKeyCollisions([
+        { name: 'nested_en.json', sourcesByLang: nested.sourcesByLang },
+        { name: 'override_en.json', sourcesByLang: samePointerOverride.sourcesByLang },
+      ]);
+      expect(noCollision).toHaveLength(0);
+    });
+
+    it('parseYamlFileWithReport detects nested vs literal dotted key collisions in YAML', () => {
+      const yaml = [
+        'checkout:',
+        '  title: Nested label',
+        'checkout.title: Literal label',
+        'save: Save control',
+      ].join('\n');
+      const report = parseYamlFileWithReport(yaml, 'en.yaml');
+      expect(report.collisions).toHaveLength(1);
+      expect(report.collisions[0].lang).toBe('en');
+      expect(report.collisions[0].key).toBe('checkout.title');
+      expect(report.collisions[0].entries.map(e => e.pointer)).toEqual([
+        '/checkout/title',
+        '/checkout.title',
+      ]);
+
+      const prefixedYaml = [
+        'en:',
+        '  checkout:',
+        '    title: Nested label',
+        '  checkout.title: Literal label',
+      ].join('\n');
+      const prefixedReport = parseYamlFileWithReport(prefixedYaml, 'messages.yaml');
+      expect(prefixedReport.collisions).toHaveLength(1);
+      expect(prefixedReport.collisions[0].lang).toBe('en');
+      expect(prefixedReport.collisions[0].key).toBe('checkout.title');
+      expect(prefixedReport.collisions[0].entries.map(e => e.pointer)).toEqual([
+        '/en/checkout/title',
+        '/en/checkout.title',
+      ]);
     });
   });
 

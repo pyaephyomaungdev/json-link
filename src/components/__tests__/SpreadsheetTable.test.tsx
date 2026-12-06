@@ -421,4 +421,35 @@ describe('SpreadsheetTable', () => {
     expect(payload[1].key).toBe('auth.signout');
     expect(payload[1].__sourceKey).toBe('auth.logout');
   });
+
+  it('shows Extra variable badge on cells with extra placeholders unless ignoreExtraVariables is true', () => {
+    const itemsWithExtra: TranslationItem[] = [
+      {
+        key: 'items.found',
+        en: 'Found {count} items',
+        zh: '找到 {count} 条 {extra}',
+      },
+    ];
+
+    const { rerender } = render(
+      <SpreadsheetTable
+        {...defaultProps}
+        items={itemsWithExtra}
+        languages={['en', 'zh']}
+      />
+    );
+
+    expect(screen.getByText('Extra {extra}')).not.toBeNull();
+
+    rerender(
+      <SpreadsheetTable
+        {...defaultProps}
+        items={itemsWithExtra}
+        languages={['en', 'zh']}
+        ignoreExtraVariables={true}
+      />
+    );
+
+    expect(screen.queryByText('Extra {extra}')).toBeNull();
+  });
 });

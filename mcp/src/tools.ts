@@ -95,29 +95,95 @@ export function unicodeToZawgyi(text: string): string {
   return res;
 }
 
-// Variable Regex Tokenizer
+// Variable Regex Tokenizer (aligned with src/lib/translationEngine.ts)
 const VARIABLE_REGEX =
-  /(\{[a-zA-Z0-9_]+\}|\{\{[a-zA-Z0-9_]+\}\}|%[0-9]*\$?[sdif]|%[sdif]|\$[a-zA-Z0-9_]+|:[a-zA-Z0-9_]+|\{[0-9]+\})/g;
+  /(?:\{\{[a-zA-Z0-9_.-]+\}\}|\{[a-zA-Z0-9_.-]+(?:,\s*(?:number|date|time)(?:,\s*[^}]+)?)?\}|%[0-9]*\$?[a-zA-Z]|%\([a-zA-Z0-9_.-]+\)[a-zA-Z]|\$[0-9]+)/g;
+
+const ICU_SELECTOR_REGEX = /\{([a-zA-Z0-9_.-]+)\s*,\s*(?:plural|select|selectordinal)\b/g;
 
 export function extractVariables(text: string): string[] {
-  if (!text) return [];
-  const matches = text.match(VARIABLE_REGEX);
-  return matches ? Array.from(new Set(matches)) : [];
+  if (!text || typeof text !== 'string') return [];
+  const results = new Set<string>();
+
+  // 1. ICU plural / select selector variables & nested # number tokens
+  const icuSelectorRegex = new RegExp(ICU_SELECTOR_REGEX.source, 'g');
+  let icuMatch: RegExpExecArray | null;
+  while ((icuMatch = icuSelectorRegex.exec(text)) !== null) {
+    results.add(`{${icuMatch[1]}}`);
+
+    const matchedType = icuMatch[0].toLowerCase();
+    if (matchedType.includes('plural') || matchedType.includes('selectordinal')) {
+      const startIndex = icuMatch.index;
+      let depth = 0;
+      let endIndex = -1;
+      for (let i = startIndex; i < text.length; i++) {
+        if (text[i] === '{') depth++;
+        else if (text[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            endIndex = i;
+            break;
+          }
+        }
+      }
+      if (endIndex !== -1) {
+        const pluralBody = text.slice(startIndex, endIndex);
+        if (pluralBody.includes('#')) {
+          results.add('#');
+        }
+      }
+    }
+  }
+
+  // 2. General interpolation variables
+  const regex = new RegExp(VARIABLE_REGEX.source, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const token = match[0];
+    const idx = match.index;
+    if (token.startsWith('{') && !token.startsWith('{{') && idx > 0) {
+      const prevChar = text[idx - 1];
+      if (/[a-zA-Z0-9_=-]/.test(prevChar)) {
+        continue;
+      }
+    }
+    results.add(token);
+  }
+
+  return Array.from(results);
 }
 
 export function validateVariables(
   sourceText: string,
   targetText: string
-): { isValid: boolean; sourceVariables: string[]; targetVariables: string[]; missingVariables: string[] } {
+): {
+  isValid: boolean;
+  sourceVariables: string[];
+  targetVariables: string[];
+  missingVariables: string[];
+  extraVariables: string[];
+} {
+  if (!sourceText?.trim() || !targetText?.trim()) {
+    return {
+      isValid: true,
+      sourceVariables: extractVariables(sourceText),
+      targetVariables: extractVariables(targetText),
+      missingVariables: [],
+      extraVariables: [],
+    };
+  }
+
   const sourceVariables = extractVariables(sourceText);
   const targetVariables = extractVariables(targetText);
 
   const missingVariables = sourceVariables.filter(v => !targetVariables.includes(v));
+  const extraVariables = targetVariables.filter(v => !sourceVariables.includes(v));
   return {
     isValid: missingVariables.length === 0,
     sourceVariables,
     targetVariables,
     missingVariables,
+    extraVariables,
   };
 }
 
@@ -141,7 +207,8 @@ export interface LintIssue {
 export function lintTranslations(
   items: TranslationItem[],
   languages: string[],
-  sourceLang = 'en'
+  sourceLang = 'en',
+  options?: { ignoreExtraVariables?: boolean }
 ): { totalIssues: number; errors: number; warnings: number; issues: LintIssue[] } {
   const issues: LintIssue[] = [];
   const effectiveSource = languages.includes(sourceLang) ? sourceLang : languages[0] || 'en';
@@ -204,6 +271,7 @@ export function lintTranslations(
       }
 
       // 5. Variable mismatch
+      // 5. Variable mismatch
       if (lang !== effectiveSource && sourceVal) {
         const vCheck = validateVariables(sourceVal, val);
         if (!vCheck.isValid) {
@@ -214,6 +282,17 @@ export function lintTranslations(
             category: 'variable-mismatch',
             severity: 'error',
             message: `Missing variable(s) from source ${effectiveSource.toUpperCase()}: ${vCheck.missingVariables.join(', ')}`,
+            details: `Source: "${sourceVal}" | Target: "${val}"`,
+          });
+        }
+        if (!options?.ignoreExtraVariables && vCheck.extraVariables.length > 0) {
+          issues.push({
+            id: `var-extra-${item.key}-${lang}`,
+            key: item.key,
+            lang,
+            category: 'variable-mismatch',
+            severity: 'warning',
+            message: `Extra variable(s) not in source ${effectiveSource.toUpperCase()}: ${vCheck.extraVariables.join(', ')}`,
             details: `Source: "${sourceVal}" | Target: "${val}"`,
           });
         }

@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Optional Extra-Placeholder Variable Warnings** (suggested by [@JonathanOwenTJ](https://github.com/JonathanOwenTJ) in [Discussion #15](https://github.com/pyaephyomaungdev/json-link/discussions/15#discussioncomment-20000919)):
+  - Updated `validateVariables` to populate `extraVariables` for unexpected placeholders in target translations (including when the source string has no placeholders), while keeping `isValid` tied strictly to missing source variables.
+  - Surfaced extra placeholders as non-blocking warnings across the Spreadsheet grid (`Extra {var}` badge), QA Linter modal, Quality Scorecard modal, `@jsonlink/vite-plugin lint` CLI, and `@jsonlink/mcp` (`validate_variables` and `lint_translations`).
+  - Added an opt-out **"Ignore extra variable warnings"** toggle in the UI (persisted in `localStorage`), `--ignore-extra-vars` in the CLI, and `ignoreExtraVariables` in the MCP tool and linter API, along with regression tests for missing, extra, and reordered placeholders.
+- **Pre-Import Flattened Key Collision Warnings** (suggested by [@chcbz](https://github.com/chcbz) in [Discussion #15](https://github.com/pyaephyomaungdev/json-link/discussions/15#discussioncomment-20171052)):
+  - Added RFC 6901 JSON Pointer tracking in `flattenObjectWithCollisions`, `parseJsonFileWithReport`, and `collectKeyCollisions` to detect when distinct JSON paths (such as `/checkout/title` and `/checkout.title`) collapse to the same flattened key (`checkout.title`), both within a single file and across multiple staged JSON files for the same language.
+  - Added a `KeyCollisionWarningPanel` in `ImportModal` and `DiffMergeModal` listing each colliding key, its exact JSON Pointer source paths, values, and which entry is `kept` vs. `overwritten`.
+  - Direct file drops/opens into an empty workspace now open the **Import Preview — Flattened Key Collisions** dialog before creating the workspace when collisions are detected.
+  - Extended flattened-key collision detection and RFC 6901 pointer reporting to YAML imports (`parseYamlFileWithReport`).
+- **Nested Export Key Conflict Warning**: Added `detectNestedKeyConflicts` and an actionable warning banner in `ExportModal` (with a one-click **Switch to Flat** action) when exporting nested JSON/YAML containing both a parent key (`checkout`) and child keys (`checkout.title`), and hardened `unflattenObject` so parent leaf values cannot overwrite nested subtrees.
+- **CLI & MCP Placeholder Extractor Parity**: Upgraded `extractPlaceholders` in `@jsonlink/vite-plugin` and `extractVariables` in `@jsonlink/mcp` to match the core engine across Mustache (`{{var}}`), printf (`%s`, `%1$s`, `%(user)s`), positional (`$1`), formatted ICU (`{amount, number, currency}`), and ICU plural `#` tokens.
+
+### Security
+- **Dependabot & `npm audit` Remediation**: Updated `package-lock.json` dependencies to resolve all 13 reported advisories (`0` remaining `npm audit` vulnerabilities):
+  - `vite` `6.4.3` → `6.4.6` (including `launch-editor` Windows/CLI/middleware fixes)
+  - `vitest` & `@vitest/mocker` `5.0.0` → `5.1.2`
+  - `undici` `8.10.2` → `8.14.1`
+  - `source-map-js` `1.2.1` → `1.3.0`
+  - `minimatch` `10.2.6` → `11.0.10`
+  - `brace-expansion` `5.0.9` → `5.1.2`
+  - `cross-spawn` `7.0.6` → `7.1.2`
+  - `ws` `8.21.3` → `8.23.1`
+
+### Changed
+- Expanded test suite to 66 test files and 568 passing tests.
+
+---
+
 ## [1.2.0] - 2026-10-25
 
 ### Added

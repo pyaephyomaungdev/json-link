@@ -171,4 +171,25 @@ describe('ExportModal', () => {
       expect(defaultProps.onOpenChange).toHaveBeenCalledWith(false);
     });
   });
+
+  it('warns on nested key prefix/leaf conflicts and allows switching back to Flat', () => {
+    render(
+      <ExportModal
+        {...defaultProps}
+        items={[
+          { key: 'checkout', en: 'Checkout' },
+          { key: 'checkout.title', en: 'Checkout Title' },
+        ]}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /JSON \(ZIP\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Nested' }));
+
+    expect(screen.getByText(/Nested key conflict warning \(1\)/i)).not.toBeNull();
+    expect(screen.getByText('checkout.title')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Flat' }));
+    expect(screen.queryByText(/Nested key conflict warning/i)).toBeNull();
+  });
 });

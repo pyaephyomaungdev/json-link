@@ -40,8 +40,9 @@ if (command === 'init') {
   if (dirIndex !== -1 && args[dirIndex + 1]) {
     explicitDir = args[dirIndex + 1];
   }
+  const ignoreExtraVariables = args.includes('--ignore-extra-vars');
 
-  const result = runLint(targetDir, explicitDir);
+  const result = runLint(targetDir, explicitDir, { ignoreExtraVariables });
 
   if (result.issues.length > 0) {
     for (const issue of result.issues) {
@@ -64,5 +65,5 @@ if (command === 'init') {
 } else {
   console.log('Usage:');
   console.log('  npx @jsonlink/vite-plugin init');
-  console.log('  npx @jsonlink/vite-plugin lint [--dir <path>]');
+  console.log('  npx @jsonlink/vite-plugin lint [--dir <path>] [--ignore-extra-vars]');
 }

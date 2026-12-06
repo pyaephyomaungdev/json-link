@@ -61,11 +61,13 @@ import { CollabHeaderControl } from '@/components/CollabHeaderControl';
 import { runLocalizationLinter } from '@/lib/linter';
 import { isEffectivelyMissing } from '@/lib/variables';
 import {
-  parseJsonFile,
+  parseJsonFileWithReport,
+  collectKeyCollisions,
+  KeyCollisionEntry,
   parseSpreadsheet,
   parseAndroidXml,
   parseIosStrings,
-  parseYamlFile,
+  parseYamlFileWithReport,
   parseArbFile,
   mergeTranslations,
   localePathFromFile,
@@ -507,6 +509,22 @@ export function App() {
     } catch {}
   };
 
+  // Optional extra-variable warning suppression preference
+  const [ignoreExtraVariables, setIgnoreExtraVariables] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('jsonlink_ignore_extra_variables') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleIgnoreExtraVariables = useCallback((ignore: boolean) => {
+    setIgnoreExtraVariables(ignore);
+    try {
+      localStorage.setItem('jsonlink_ignore_extra_variables', String(ignore));
+    } catch {}
+  }, []);
+
   // Check for shared workspace in URL hash (#share=...) on initial load
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -775,7 +793,7 @@ export function App() {
     let idleHandle: number | null = null;
     const timer = setTimeout(() => {
       const compute = () => {
-        const report = runLocalizationLinter(items, languages);
+        const report = runLocalizationLinter(items, languages, undefined, { ignoreExtraVariables });
         setLintIssueCount(report.totalIssues);
       };
       if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
@@ -790,7 +808,7 @@ export function App() {
         window.cancelIdleCallback(idleHandle);
       }
     };
-  }, [items, languages]);
+  }, [items, languages, ignoreExtraVariables]);
 
 
   // Theme toggle state with persistent localStorage storage
@@ -1149,6 +1167,10 @@ export function App() {
   const handleConfirmMerge = (mode: 'merge' | 'add-only' | 'replace') => {
     if (!pendingDiff) return;
 
+    if (pendingDiff.isFreshWorkspace) {
+      setIsWorkspaceActive(true);
+    }
+
     if (mode === 'replace') {
       setItems(pendingDiff.incomingItems);
       setLanguages(pendingDiff.allIncomingLanguages);
@@ -1193,6 +1215,10 @@ export function App() {
     isExitingRef.current = false;
     let incomingItems: TranslationItem[] = [];
     let incomingLanguages: string[] = [];
+    const parsedJsonSources: Array<{
+      name: string;
+      sourcesByLang: Record<string, Record<string, KeyCollisionEntry[]>>;
+    }> = [];
 
     try {
       if (fileList.length > 0) {
@@ -1240,8 +1266,9 @@ export function App() {
               }
             }
           } catch { }
-          const parsed = parseJsonFile(text, file.name);
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
+          const parsed = parseJsonFileWithReport(text, file.name);
+          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
+          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
           incomingItems = res.items;
           incomingLanguages = res.languages;
         } else if (ext === 'json') {
@@ -1279,8 +1306,9 @@ export function App() {
               }
             } catch { }
           }
-          const parsed = parseJsonFile(text, file.name);
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
+          const parsed = parseJsonFileWithReport(text, file.name);
+          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
+          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
           incomingItems = res.items;
           incomingLanguages = res.languages;
         } else if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
@@ -1325,8 +1353,9 @@ export function App() {
           incomingLanguages = res.languages;
         } else if (ext === 'yaml' || ext === 'yml') {
           const text = await file.text();
-          const parsed = parseYamlFile(text, file.name);
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
+          const parsed = parseYamlFileWithReport(text, file.name);
+          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
+          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
           incomingItems = res.items;
           incomingLanguages = res.languages;
         } else if (ext === 'arb') {
@@ -1360,15 +1389,21 @@ export function App() {
         }
       }
 
-      if (items.length === 0) {
+      const keyCollisions = collectKeyCollisions(parsedJsonSources);
+
+      if (items.length === 0 && keyCollisions.length === 0) {
         // Direct initial load
         setIsWorkspaceActive(true);
         setItems(incomingItems);
         setLanguages(incomingLanguages);
       } else {
-        // Show Diff & Merge preview modal
+        // Show Diff & Merge preview modal (or fresh-workspace collision preview)
         const diff = computeDiffResult(incomingItems, incomingLanguages);
-        setPendingDiff(diff);
+        setPendingDiff({
+          ...diff,
+          keyCollisions,
+          ...(items.length === 0 ? { isFreshWorkspace: true } : {}),
+        });
         setIsDiffMergeOpen(true);
       }
     } catch (err: any) {
@@ -2417,6 +2452,7 @@ export function App() {
               setFilterMissingLang(prev => (prev === lang ? null : lang));
             }}
             onOpenAddLanguage={() => setIsAddLanguageOpen(true)}
+            ignoreExtraVariables={ignoreExtraVariables}
           />
 
             {/* Primary actions always within reach on narrow viewports
@@ -2601,6 +2637,8 @@ export function App() {
           onTranslateMissing={(targetLang) => {
             handleOpenAiTranslate(targetLang);
           }}
+          ignoreExtraVariables={ignoreExtraVariables}
+          onToggleIgnoreExtraVariables={handleToggleIgnoreExtraVariables}
         />
 
         {/* Standalone AI Translation Glossary & Termbase */}
@@ -2619,6 +2657,8 @@ export function App() {
           onJumpToCell={(key) => {
             setSearchQuery(key);
           }}
+          ignoreExtraVariables={ignoreExtraVariables}
+          onToggleIgnoreExtraVariables={handleToggleIgnoreExtraVariables}
         />
 
         {/* Local Folder Direct Sync Modal */}

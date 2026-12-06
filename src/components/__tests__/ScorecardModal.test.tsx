@@ -80,4 +80,34 @@ describe('ScorecardModal', () => {
 
     expect(defaultProps.onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('shows extra variable warnings in variables tab and hides them when ignored', () => {
+    const itemsWithExtra: TranslationItem[] = [
+      {
+        key: 'items.found',
+        en: 'Found {count} items',
+        zh: '找到 {count} 条 {extra}',
+      },
+    ];
+
+    render(
+      <ScorecardModal
+        {...defaultProps}
+        items={itemsWithExtra}
+        languages={['en', 'zh']}
+      />
+    );
+
+    expect(screen.getByText('Variable Warnings (1)')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Variable Warnings/i }));
+
+    expect(screen.getByText('Extra parameter(s):')).not.toBeNull();
+    expect(screen.getByText('{extra}')).not.toBeNull();
+
+    const toggle = screen.getByRole('checkbox', { name: /Ignore extra variable warnings/i });
+    fireEvent.click(toggle);
+
+    expect(screen.queryByText('Extra parameter(s):')).toBeNull();
+    expect(screen.getByText('All Variables Intact')).not.toBeNull();
+  });
 });

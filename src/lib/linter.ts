@@ -10,6 +10,7 @@ export type {
   LintCategory,
   LintIssue,
   LintReport,
+  LinterOptions,
 } from './translationEngine';
 
 export {

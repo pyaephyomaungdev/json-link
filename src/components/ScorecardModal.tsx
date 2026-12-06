@@ -9,6 +9,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { HorizontalScrollContainer } from '@/components/ui/horizontal-scroll-container';
 import {
   CheckCircle2,
@@ -28,6 +29,8 @@ interface ScorecardModalProps {
   languages: string[];
   sourceLanguage?: string;
   onTranslateMissing?: (targetLang: string) => void;
+  ignoreExtraVariables?: boolean;
+  onToggleIgnoreExtraVariables?: (ignore: boolean) => void;
 }
 
 interface LanguageHealth {
@@ -46,6 +49,7 @@ interface VariableIssue {
   sourceText: string;
   targetText: string;
   missingVars: string[];
+  extraVars: string[];
 }
 
 export const ScorecardModal: React.FC<ScorecardModalProps> = ({
@@ -55,8 +59,20 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
   languages,
   sourceLanguage = 'en',
   onTranslateMissing,
+  ignoreExtraVariables,
+  onToggleIgnoreExtraVariables,
 }) => {
   const [activeTab, setActiveTab] = useState<'completion' | 'variables'>('completion');
+  const [localIgnoreExtra, setLocalIgnoreExtra] = useState(false);
+
+  const effectiveIgnoreExtra = ignoreExtraVariables ?? localIgnoreExtra;
+  const handleToggleIgnoreExtra = (next: boolean) => {
+    if (onToggleIgnoreExtraVariables) {
+      onToggleIgnoreExtraVariables(next);
+    } else {
+      setLocalIgnoreExtra(next);
+    }
+  };
 
   // Compute language health
   const { langStats, overallPercentage, allIssues, totalMissingKeys } = useMemo(() => {
@@ -80,7 +96,8 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
             const sourceVal = (item[sourceLanguage] || '').trim();
             if (sourceVal) {
               const res = validateVariables(sourceVal, val);
-              if (!res.isValid) {
+              const extraVars = effectiveIgnoreExtra ? [] : res.extraVariables;
+              if (!res.isValid || extraVars.length > 0) {
                 varIssues++;
                 issues.push({
                   key: item.key,
@@ -88,6 +105,7 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
                   sourceText: sourceVal,
                   targetText: val,
                   missingVars: res.missingVariables,
+                  extraVars,
                 });
               }
             }
@@ -122,7 +140,7 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
       allIssues: issues,
       totalMissingKeys: missingSum,
     };
-  }, [items, languages, sourceLanguage]);
+  }, [items, languages, sourceLanguage, effectiveIgnoreExtra]);
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -290,56 +308,102 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
 
           {activeTab === 'variables' && (
             <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 bg-muted/20 border border-border/70 rounded-lg">
+                <label
+                  htmlFor="scorecard-ignore-extra-vars"
+                  className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none"
+                >
+                  <Checkbox
+                    id="scorecard-ignore-extra-vars"
+                    checked={effectiveIgnoreExtra}
+                    onCheckedChange={(checked) => handleToggleIgnoreExtra(checked === true)}
+                  />
+                  <span>Ignore extra variable warnings</span>
+                </label>
+                <span className="text-[11px] text-muted-foreground hidden sm:inline">
+                  Missing placeholders still report as errors
+                </span>
+              </div>
+
               {allIssues.length === 0 ? (
                 <div className="p-8 text-center text-muted-foreground border border-dashed border-border rounded-xl">
                   <ShieldCheck className="size-8 mx-auto text-emerald-500 mb-2 opacity-80" />
                   <p className="text-sm font-medium text-foreground">All Variables Intact</p>
                   <p className="text-xs text-muted-foreground mt-1">
-                    No missing curly braces, sprintf tags (%s), or parameters detected in translations.
+                    No missing or extra curly braces, sprintf tags (%s), or parameters detected in translations.
                   </p>
                 </div>
               ) : (
-                allIssues.map((issue, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3 bg-card border border-rose-500/30 rounded-xl space-y-2 text-xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-foreground font-medium">{issue.key}</span>
-                      <span className="uppercase text-[10px] px-2 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 font-mono font-medium">
-                        {issue.lang}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-muted-foreground bg-muted/40 p-2 rounded-lg border border-border">
-                      <div>
-                        <span className="text-[10px] text-muted-foreground block uppercase font-semibold">
-                          Source ({sourceLanguage})
-                        </span>
-                        <span className="text-foreground">{issue.sourceText}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-muted-foreground block uppercase font-semibold">
-                          Translation ({issue.lang})
-                        </span>
-                        <span className="text-foreground">{issue.targetText}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400 text-[11px]">
-                      <AlertTriangle className="size-3" />
-                      <span>Missing parameter(s):</span>
-                      {issue.missingVars.map((v, vIdx) => (
-                        <code
-                          key={vIdx}
-                          className="bg-rose-500/10 text-rose-600 dark:text-rose-400 px-1 py-0.5 rounded font-mono text-[10px] border border-rose-500/20"
+                allIssues.map((issue, idx) => {
+                  const hasMissing = issue.missingVars.length > 0;
+                  const hasExtra = issue.extraVars.length > 0;
+                  return (
+                    <div
+                      key={idx}
+                      className={`p-3 bg-card border rounded-xl space-y-2 text-xs ${
+                        hasMissing ? 'border-rose-500/30' : 'border-amber-500/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-foreground font-medium">{issue.key}</span>
+                        <span
+                          className={`uppercase text-[10px] px-2 py-0.5 rounded font-mono font-medium ${
+                            hasMissing
+                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                          }`}
                         >
-                          {v}
-                        </code>
-                      ))}
+                          {issue.lang}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-muted-foreground bg-muted/40 p-2 rounded-lg border border-border">
+                        <div>
+                          <span className="text-[10px] text-muted-foreground block uppercase font-semibold">
+                            Source ({sourceLanguage})
+                          </span>
+                          <span className="text-foreground">{issue.sourceText}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-muted-foreground block uppercase font-semibold">
+                            Translation ({issue.lang})
+                          </span>
+                          <span className="text-foreground">{issue.targetText}</span>
+                        </div>
+                      </div>
+
+                      {hasMissing && (
+                        <div className="flex items-center gap-1.5 flex-wrap text-rose-600 dark:text-rose-400 text-[11px]">
+                          <AlertTriangle className="size-3 shrink-0" />
+                          <span>Missing parameter(s):</span>
+                          {issue.missingVars.map((v, vIdx) => (
+                            <code
+                              key={vIdx}
+                              className="bg-rose-500/10 text-rose-600 dark:text-rose-400 px-1 py-0.5 rounded font-mono text-[10px] border border-rose-500/20"
+                            >
+                              {v}
+                            </code>
+                          ))}
+                        </div>
+                      )}
+
+                      {hasExtra && (
+                        <div className="flex items-center gap-1.5 flex-wrap text-amber-600 dark:text-amber-400 text-[11px]">
+                          <AlertTriangle className="size-3 shrink-0" />
+                          <span>Extra parameter(s):</span>
+                          {issue.extraVars.map((v, vIdx) => (
+                            <code
+                              key={vIdx}
+                              className="bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1 py-0.5 rounded font-mono text-[10px] border border-amber-500/20"
+                            >
+                              {v}
+                            </code>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

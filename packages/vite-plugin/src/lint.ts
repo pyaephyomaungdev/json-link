@@ -12,6 +12,10 @@ export interface LintIssue {
   targetValue?: string;
 }
 
+export interface LintOptions {
+  ignoreExtraVariables?: boolean;
+}
+
 export interface LintResult {
   success: boolean;
   totalKeys: number;
@@ -22,35 +26,71 @@ export interface LintResult {
 }
 
 /**
- * Extracts ICU placeholders like {name}, {count}, {item, plural, ...}
+ * Extracts interpolation placeholders across ICU ({name}, {count, plural, ...}, #, {amount, number, currency}),
+ * Mustache ({{name}}), Printf (%s, %1$s, %(user)s), and Positional ($1) syntaxes.
  */
 export function extractPlaceholders(text: string): string[] {
   if (!text || typeof text !== 'string') return [];
   const results = new Set<string>();
 
-  // 1. ICU plural/select selector: {count, plural, ...} -> 'count'
-  const icuSelectorRegex = /\{([a-zA-Z0-9_]+)\s*,\s*(?:plural|select|selectordinal)/gi;
+  // 1. ICU plural/select selector: {count, plural, ...} -> 'count' (+ '#' if plural body uses '#')
+  const icuSelectorRegex = /\{([a-zA-Z0-9_.-]+)\s*,\s*(?:plural|select|selectordinal)\b/gi;
   let icuMatch: RegExpExecArray | null;
   while ((icuMatch = icuSelectorRegex.exec(text)) !== null) {
     results.add(icuMatch[1]);
+
+    const matchedType = icuMatch[0].toLowerCase();
+    if (matchedType.includes('plural') || matchedType.includes('selectordinal')) {
+      const startIndex = icuMatch.index;
+      let depth = 0;
+      let endIndex = -1;
+      for (let i = startIndex; i < text.length; i++) {
+        if (text[i] === '{') depth++;
+        else if (text[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            endIndex = i;
+            break;
+          }
+        }
+      }
+      if (endIndex !== -1 && text.slice(startIndex, endIndex).includes('#')) {
+        results.add('#');
+      }
+    }
   }
 
-  // 2. Standard placeholders: {name}
-  const placeholderRegex = /\{([a-zA-Z0-9_]+)\}/g;
+  // 2. General placeholders: {{mustache}}, {icu}, {amount, number, currency}, %s, %1$s, %(user)s, $1
+  const variableRegex =
+    /(?:\{\{[a-zA-Z0-9_.-]+\}\}|\{[a-zA-Z0-9_.-]+(?:,\s*(?:number|date|time)(?:,\s*[^}]+)?)?\}|%[0-9]*\$?[a-zA-Z]|%\([a-zA-Z0-9_.-]+\)[a-zA-Z]|\$[0-9]+)/g;
   let match: RegExpExecArray | null;
-  while ((match = placeholderRegex.exec(text)) !== null) {
+  while ((match = variableRegex.exec(text)) !== null) {
+    const token = match[0];
     const idx = match.index;
-    if (idx > 0) {
+    if (token.startsWith('{') && !token.startsWith('{{') && idx > 0) {
+      const prevChar = text[idx - 1];
       const prev = text.slice(Math.max(0, idx - 10), idx);
-      // Skip branch subclauses like "=1 {" or "other {"
-      if (/(?:=\d+|other|few|many|zero|one)\s*$/i.test(prev)) {
+      // Skip ICU branch subclauses like "=1 {One}", "other {Many}", or "male{He}"
+      if (/[a-zA-Z0-9_=-]/.test(prevChar) || /(?:=\d+|other|few|many|zero|one)\s+$/i.test(prev)) {
         continue;
       }
     }
-    results.add(match[1]);
+
+    if (token.startsWith('{') && !token.startsWith('{{')) {
+      results.add(token.slice(1, -1));
+    } else {
+      results.add(token);
+    }
   }
 
   return Array.from(results);
+}
+
+function formatPlaceholder(p: string): string {
+  if (p === '#' || p.startsWith('{{') || p.startsWith('%') || p.startsWith('$')) {
+    return p;
+  }
+  return `{${p}}`;
 }
 
 /**
@@ -95,7 +135,11 @@ export function resolveLocalesDirectory(targetDir: string, explicitDir?: string)
 /**
  * Executes headless linting across all locale files in a directory
  */
-export function runLint(targetDir = process.cwd(), explicitDir?: string): LintResult {
+export function runLint(
+  targetDir = process.cwd(),
+  explicitDir?: string,
+  options?: LintOptions
+): LintResult {
   const localesDir = resolveLocalesDirectory(targetDir, explicitDir);
 
   if (!localesDir) {
@@ -187,10 +231,25 @@ export function runLint(targetDir = process.cwd(), explicitDir?: string): LintRe
             severity: 'error',
             key: record.key,
             language: lang,
-            message: `Missing placeholder variable(s): {${missing.join(', ')}}`,
+            message: `Missing placeholder variable(s): ${missing.map(formatPlaceholder).join(', ')}`,
             sourceValue: baseVal,
             targetValue: val,
           });
+        }
+
+        if (!options?.ignoreExtraVariables) {
+          const extra = targetPlaceholders.filter(p => !basePlaceholders.includes(p));
+          if (extra.length > 0) {
+            issues.push({
+              type: 'placeholder_mismatch',
+              severity: 'warning',
+              key: record.key,
+              language: lang,
+              message: `Extra placeholder variable(s) not in "${baseLang}": ${extra.map(formatPlaceholder).join(', ')}`,
+              sourceValue: baseVal,
+              targetValue: val,
+            });
+          }
         }
       }
 

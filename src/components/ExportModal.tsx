@@ -28,8 +28,10 @@ import {
   Layers,
   Package,
   Zap,
+  AlertTriangle,
 } from 'lucide-react';
 import { TranslationItem, ExportOptions, ExportFormat } from '@/types';
+import { detectNestedKeyConflicts } from '@/lib/parser';
 import {
   exportToExcel,
   exportToCsv,
@@ -81,6 +83,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [filename, setFilename] = useState(defaultFilename || 'translations');
   const [previewLang, setPreviewLang] = useState(languages[0] || 'en');
   const [copied, setCopied] = useState(false);
+
+  const nestedConflicts = useMemo(
+    () => (nested ? detectNestedKeyConflicts(items.map(i => i.key)) : []),
+    [items, nested]
+  );
 
   const handleSelectTab = (tab: ExportFormat) => {
     setActiveTab(tab);
@@ -473,6 +480,53 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             )}
           </div>
+
+          {/* Nested Export Conflict Warning */}
+          {nested &&
+            (activeTab === 'json-zip' || activeTab === 'json-combined' || activeTab === 'yaml-zip') &&
+            nestedConflicts.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-semibold text-amber-900 dark:text-amber-200">
+                        Nested key conflict warning ({nestedConflicts.length})
+                      </div>
+                      <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                        Nested export cannot store both a string value and child keys at the same
+                        path. Switch to Flat or rename the parent key to avoid losing values.
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setNested(false)}
+                    className="h-7 px-2 text-[11px] shrink-0 border-amber-500/40 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                  >
+                    Switch to Flat
+                  </Button>
+                </div>
+
+                <div className="max-h-24 overflow-y-auto space-y-1 pr-1">
+                  {nestedConflicts.map(conflict => (
+                    <div
+                      key={conflict.parentKey}
+                      className="text-[11px] font-mono bg-background/80 border border-amber-500/30 rounded px-2 py-1 text-foreground"
+                    >
+                      <span className="font-semibold">{conflict.parentKey}</span>{' '}
+                      <span className="text-muted-foreground font-sans">conflicts with</span>{' '}
+                      <span>{conflict.childKeys.join(', ')}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
           {/* Live Code Preview */}
           {previewText && (

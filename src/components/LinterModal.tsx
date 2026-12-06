@@ -10,6 +10,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { HorizontalScrollContainer } from '@/components/ui/horizontal-scroll-container';
 import {
   runLocalizationLinter,
@@ -34,6 +35,8 @@ interface LinterModalProps {
   languages: string[];
   onApplyItems: (updatedItems: TranslationItem[]) => void;
   onJumpToCell?: (key: string, field: string) => void;
+  ignoreExtraVariables?: boolean;
+  onToggleIgnoreExtraVariables?: (ignore: boolean) => void;
 }
 
 export const LinterModal: React.FC<LinterModalProps> = ({
@@ -43,15 +46,29 @@ export const LinterModal: React.FC<LinterModalProps> = ({
   languages,
   onApplyItems,
   onJumpToCell,
+  ignoreExtraVariables,
+  onToggleIgnoreExtraVariables,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<LintCategory | 'all'>('all');
   const [selectedSeverity, setSelectedSeverity] = useState<LintSeverity | 'all'>('all');
   const [fixedNotice, setFixedNotice] = useState<string | null>(null);
+  const [localIgnoreExtra, setLocalIgnoreExtra] = useState(false);
+
+  const effectiveIgnoreExtra = ignoreExtraVariables ?? localIgnoreExtra;
+  const handleToggleIgnoreExtra = (next: boolean) => {
+    if (onToggleIgnoreExtraVariables) {
+      onToggleIgnoreExtraVariables(next);
+    } else {
+      setLocalIgnoreExtra(next);
+    }
+  };
 
   const report = useMemo(() => {
     const sourceLang = languages.includes('en') ? 'en' : languages[0] || 'en';
-    return runLocalizationLinter(items, languages, sourceLang);
-  }, [items, languages]);
+    return runLocalizationLinter(items, languages, sourceLang, {
+      ignoreExtraVariables: effectiveIgnoreExtra,
+    });
+  }, [items, languages, effectiveIgnoreExtra]);
 
   const filteredIssues = useMemo(() => {
     return report.issues.filter(issue => {
@@ -137,7 +154,7 @@ export const LinterModal: React.FC<LinterModalProps> = ({
             Localization QA & Consistency Linter
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
-            Automated scan for whitespace, missing variables, duplicates, and text expansion.
+            Automated scan for whitespace, variable mismatches, duplicates, and text expansion.
           </DialogDescription>
         </DialogHeader>
 
@@ -219,6 +236,24 @@ export const LinterModal: React.FC<LinterModalProps> = ({
               </div>
               <div className="text-[10px] text-muted-foreground mt-1">Duplicate values</div>
             </button>
+          </div>
+
+          {/* Extra-variable warning preference */}
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-muted/20 border border-border/70 rounded-lg">
+            <label
+              htmlFor="linter-ignore-extra-vars"
+              className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none"
+            >
+              <Checkbox
+                id="linter-ignore-extra-vars"
+                checked={effectiveIgnoreExtra}
+                onCheckedChange={(checked) => handleToggleIgnoreExtra(checked === true)}
+              />
+              <span>Ignore extra variable warnings</span>
+            </label>
+            <span className="text-[11px] text-muted-foreground hidden sm:inline">
+              Missing placeholders still report as errors
+            </span>
           </div>
 
           {/* Tabs */}

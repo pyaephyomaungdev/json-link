@@ -28,6 +28,15 @@ describe('Localization Linter (jsonlink lint)', () => {
       expect(extractPlaceholders('{count, plural, =1 {One} other {Many}}')).toEqual(['count']);
       expect(extractPlaceholders('Plain text without variables')).toEqual([]);
     });
+
+    it('extracts Mustache, printf, positional, formatted ICU, and plural # tokens', () => {
+      expect(
+        extractPlaceholders('Hi {{user}}, %1$s paid {amount, number, currency} ($1)')
+      ).toEqual(['{{user}}', '%1$s', 'amount, number, currency', '$1']);
+      expect(
+        extractPlaceholders('{count, plural, one{# item} other{# items}}')
+      ).toEqual(['count', '#']);
+    });
   });
 
   describe('isZawgyiDetected', () => {
@@ -92,6 +101,71 @@ describe('Localization Linter (jsonlink lint)', () => {
       expect(result.errorCount).toBe(1);
       expect(result.issues[0].type).toBe('placeholder_mismatch');
       expect(result.issues[0].key).toBe('items.count');
+    });
+
+    it('warns on extra placeholders without failing lint and supports ignoreExtraVariables', () => {
+      fs.writeFileSync(
+        path.join(localesDir, 'en.json'),
+        JSON.stringify({ 'items.found': 'Found {count} items' })
+      );
+      fs.writeFileSync(
+        path.join(localesDir, 'zh.json'),
+        JSON.stringify({ 'items.found': '找到 {count} 条 {extra}' })
+      );
+
+      const warnResult = runLint(tempDir);
+      expect(warnResult.success).toBe(true);
+      expect(warnResult.errorCount).toBe(0);
+      expect(warnResult.warningCount).toBe(1);
+      expect(warnResult.issues[0].type).toBe('placeholder_mismatch');
+      expect(warnResult.issues[0].severity).toBe('warning');
+      expect(warnResult.issues[0].message).toContain('{extra}');
+
+      const ignoredResult = runLint(tempDir, undefined, { ignoreExtraVariables: true });
+      expect(ignoredResult.success).toBe(true);
+      expect(ignoredResult.warningCount).toBe(0);
+      expect(ignoredResult.issues).toHaveLength(0);
+    });
+
+    it('passes legitimate reordered placeholders without warnings', () => {
+      fs.writeFileSync(
+        path.join(localesDir, 'en.json'),
+        JSON.stringify({ 'items.author': '{author} found {count} items' })
+      );
+      fs.writeFileSync(
+        path.join(localesDir, 'zh.json'),
+        JSON.stringify({ 'items.author': '共找到 {count} 条（作者：{author}）' })
+      );
+
+      const result = runLint(tempDir);
+      expect(result.success).toBe(true);
+      expect(result.errorCount).toBe(0);
+      expect(result.warningCount).toBe(0);
+      expect(result.issues).toHaveLength(0);
+    });
+
+    it('detects missing # in ICU plurals and warns on extra %s printf tokens', () => {
+      fs.writeFileSync(
+        path.join(localesDir, 'en.json'),
+        JSON.stringify({
+          'items.plural': '{count, plural, one{# item} other{# items}}',
+          'items.greeting': 'Hello {{user}}',
+        })
+      );
+      fs.writeFileSync(
+        path.join(localesDir, 'zh.json'),
+        JSON.stringify({
+          'items.plural': '{count, plural, other{很多项目}}',
+          'items.greeting': '你好 {{user}} %s',
+        })
+      );
+
+      const result = runLint(tempDir);
+      expect(result.success).toBe(false);
+      expect(result.errorCount).toBe(1);
+      expect(result.warningCount).toBe(1);
+      expect(result.issues.find(i => i.key === 'items.plural')?.message).toContain('#');
+      expect(result.issues.find(i => i.key === 'items.greeting')?.message).toContain('%s');
     });
   });
 });

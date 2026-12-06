@@ -83,6 +83,10 @@ const TOOLS_MANIFEST = [
           type: 'string',
           description: 'Source reference language (default: "en")',
         },
+        ignoreExtraVariables: {
+          type: 'boolean',
+          description: 'Suppress warnings for extra placeholders present in target but not in source (default: false)',
+        },
       },
     },
   },
@@ -107,7 +111,7 @@ const TOOLS_MANIFEST = [
   },
   {
     name: 'validate_variables',
-    description: 'Verify that interpolation variables ({name}, %s, {{count}}, $user) from the source string exist in the translated string.',
+    description: 'Verify interpolation variables ({name}, %s, {{count}}, $user) between source and translated strings, reporting missing variables as invalid and extra variables.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -225,7 +229,9 @@ function handleToolCall(name: string, args: any): any {
         languages = Array.from(langSet);
       }
 
-      const report = lintTranslations(items, languages, args.sourceLang || 'en');
+      const report = lintTranslations(items, languages, args.sourceLang || 'en', {
+        ignoreExtraVariables: Boolean(args.ignoreExtraVariables),
+      });
       return {
         totalKeys: items.length,
         languages,

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -11,19 +11,22 @@ import {
 import { Button } from '@/components/ui/button';
 import { UploadCloud, FileText, CheckCircle2, AlertTriangle, FileSpreadsheet, X } from 'lucide-react';
 import {
-  parseJsonFile,
+  parseJsonFileWithReport,
   parseSpreadsheet,
   parseAndroidXml,
   parseIosStrings,
-  parseYamlFile,
+  parseYamlFileWithReport,
   parseArbFile,
   parseXliffFile,
   parsePoFile,
   mergeTranslations,
   localePathFromFile,
   translationItemsToLangMap,
+  collectKeyCollisions,
+  KeyCollisionEntry,
 } from '@/lib/parser';
 import { isProjectFileEncrypted } from '@/lib/project';
+import { KeyCollisionWarningPanel } from './KeyCollisionWarningPanel';
 import { TranslationItem } from '@/types';
 
 interface ImportModalProps {
@@ -39,6 +42,8 @@ interface LoadedFile {
   size: number;
   type: 'json' | 'excel' | 'csv' | 'yaml' | 'xml' | 'strings' | 'arb' | 'xliff' | 'po';
   data: { [lang: string]: Record<string, string> } | { items: TranslationItem[]; languages: string[] };
+  sourcesByLang?: { [lang: string]: Record<string, KeyCollisionEntry[]> };
+  collisionCount?: number;
 }
 
 export const ImportModal: React.FC<ImportModalProps> = ({
@@ -85,12 +90,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             setError(`"${file.name}" is password-protected. Please open encrypted projects from the home screen or drag directly to workspace to unlock.`);
             continue;
           }
-          const parsed = parseJsonFile(text, file.name);
+          const parsed = parseJsonFileWithReport(text, file.name);
           newLoadedFiles.push({
             name: file.name,
             size: file.size,
             type: 'json',
-            data: parsed,
+            data: parsed.data,
+            sourcesByLang: parsed.sourcesByLang,
+            collisionCount: parsed.collisions.length,
           });
         } else if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
           const buffer = await file.arrayBuffer();
@@ -121,12 +128,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           });
         } else if (ext === 'yaml' || ext === 'yml') {
           const text = await file.text();
-          const parsed = parseYamlFile(text, file.name);
+          const parsed = parseYamlFileWithReport(text, file.name);
           newLoadedFiles.push({
             name: file.name,
             size: file.size,
             type: 'yaml',
-            data: parsed,
+            data: parsed.data,
+            sourcesByLang: parsed.sourcesByLang,
+            collisionCount: parsed.collisions.length,
           });
         } else if (ext === 'arb') {
           const text = await file.text();
@@ -185,6 +194,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const removeFile = (index: number) => {
     setLoadedFiles(prev => prev.filter((_, i) => i !== index));
   };
+
+  const keyCollisions = useMemo(() => collectKeyCollisions(loadedFiles), [loadedFiles]);
 
   const handleApply = () => {
     if (loadedFiles.length === 0) return;
@@ -308,6 +319,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       <span className="text-[10px] text-muted-foreground">
                         ({(file.size / 1024).toFixed(1)} KB)
                       </span>
+                      {(file.collisionCount ?? 0) > 0 && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 shrink-0">
+                          {file.collisionCount} collision{file.collisionCount === 1 ? '' : 's'}
+                        </span>
+                      )}
                     </div>
 
                     <button
@@ -322,6 +338,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   </div>
                 ))}
               </div>
+
+              <KeyCollisionWarningPanel collisions={keyCollisions} />
 
               {/* Import Options */}
               <div className="flex flex-col gap-2 border-t border-border pt-3 mt-1">

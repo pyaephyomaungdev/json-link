@@ -63,9 +63,14 @@ export interface IcuEvaluationResult {
   detectedVariables: string[];
 }
 
+export interface LinterOptions {
+  ignoreExtraVariables?: boolean;
+}
+
 export interface InspectionOptions {
   locale?: string;
   maxExpansionRatio?: number;
+  ignoreExtraVariables?: boolean;
 }
 
 export interface TranslationInspection {
@@ -365,25 +370,17 @@ export function validateVariables(
   if (cached !== undefined) return cached;
 
   const sourceVars = extractVariables(sourceText);
-  if (sourceVars.length === 0) {
-    const passResult = { isValid: true, missingVariables: [], extraVariables: [] };
-    targetCache.set(targetText, passResult);
-    return passResult;
-  }
+  const targetVars = extractVariables(targetText);
+  const sourceVarSet = new Set(sourceVars);
+  const targetVarSet = new Set(targetVars);
 
-  const targetVars = new Set(extractVariables(targetText));
-  const missingVariables: string[] = [];
-
-  for (const v of sourceVars) {
-    if (!targetVars.has(v)) {
-      missingVariables.push(v);
-    }
-  }
+  const missingVariables = sourceVars.filter(v => !targetVarSet.has(v));
+  const extraVariables = targetVars.filter(v => !sourceVarSet.has(v));
 
   const result: VariableValidationResult = {
     isValid: missingVariables.length === 0,
     missingVariables,
-    extraVariables: [],
+    extraVariables,
   };
   targetCache.set(targetText, result);
   return result;
@@ -491,7 +488,8 @@ export function evaluateIcuMessage(
 export function runLocalizationLinter(
   items: TranslationItem[],
   languages: string[],
-  sourceLang = 'en'
+  sourceLang = 'en',
+  options?: LinterOptions
 ): LintReport {
   const issues: LintIssue[] = [];
   const effectiveSource = languages.includes(sourceLang) ? sourceLang : languages[0] || 'en';
@@ -562,6 +560,17 @@ export function runLocalizationLinter(
             category: 'variable-mismatch',
             severity: 'error',
             message: `Missing variable(s) from ${effectiveSource.toUpperCase()}: ${validation.missingVariables.join(', ')}`,
+            details: `Source: "${sourceVal}" | Target: "${val}"`,
+          });
+        }
+        if (!options?.ignoreExtraVariables && validation.extraVariables.length > 0) {
+          issues.push({
+            id: `var-extra-${item.key}-${lang}`,
+            key: item.key,
+            lang,
+            category: 'variable-mismatch',
+            severity: 'warning',
+            message: `Extra variable(s) not in ${effectiveSource.toUpperCase()}: ${validation.extraVariables.join(', ')}`,
             details: `Source: "${sourceVal}" | Target: "${val}"`,
           });
         }
@@ -719,6 +728,17 @@ export function inspectTranslation(
     });
   }
 
+  if (!options?.ignoreExtraVariables && validation.extraVariables.length > 0) {
+    issues.push({
+      id: 'variable-extra',
+      key: '',
+      category: 'variable-mismatch',
+      severity: 'warning',
+      message: `Extra variable(s): ${validation.extraVariables.join(', ')}`,
+      canAutoFix: false,
+    });
+  }
+
   const maxRatio = options?.maxExpansionRatio ?? 2.5;
   if (source.length >= 5 && targetText.length > source.length * maxRatio) {
     issues.push({
@@ -779,8 +799,8 @@ export class TranslationEngineModule {
     return isIcuPlural(message);
   }
 
-  auditWorkspace(items: TranslationItem[], languages: string[], sourceLang?: string): LintReport {
-    return runLocalizationLinter(items, languages, sourceLang);
+  auditWorkspace(items: TranslationItem[], languages: string[], sourceLang?: string, options?: LinterOptions): LintReport {
+    return runLocalizationLinter(items, languages, sourceLang, options);
   }
 
   fixAllWhitespace(items: TranslationItem[], languages: string[]): { updatedItems: TranslationItem[]; fixedCount: number } {

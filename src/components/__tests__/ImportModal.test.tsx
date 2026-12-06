@@ -155,4 +155,68 @@ msgstr "Bonjour"
     expect(items.find(row => row.key === 'hello')?.en).toBe('Hello');
     expect(items.find(row => row.key === 'hello')?.description).toBe('Greeting');
   });
+
+  it('warns in import preview when a literal dotted key and nested path collide', async () => {
+    render(<ImportModal {...defaultProps} />);
+
+    const collidingJson = JSON.stringify({
+      checkout: { title: 'Nested label' },
+      'checkout.title': 'Literal label',
+      save: 'Save control',
+    });
+    const file = new File([collidingJson], 'en.json', { type: 'application/json' });
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Flattened key collision warning/i)).not.toBeNull();
+    });
+
+    expect(screen.getByText('checkout.title')).not.toBeNull();
+    expect(screen.getByText('/checkout/title')).not.toBeNull();
+    expect(screen.getByText('/checkout.title')).not.toBeNull();
+    expect(screen.getByText(/Nested label/)).not.toBeNull();
+    expect(screen.getByText(/Literal label/)).not.toBeNull();
+  });
+
+  it('does not show collision warning for non-colliding JSON imports', async () => {
+    render(<ImportModal {...defaultProps} />);
+
+    const cleanJson = JSON.stringify({
+      checkout: { title: 'Nested label' },
+      save: 'Save control',
+    });
+    const file = new File([cleanJson], 'en.json', { type: 'application/json' });
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(screen.getByText('en.json')).not.toBeNull();
+    });
+
+    expect(screen.queryByText(/Flattened key collision warning/i)).toBeNull();
+  });
+
+  it('warns in import preview when a YAML file has nested vs literal dotted key collisions', async () => {
+    render(<ImportModal {...defaultProps} />);
+
+    const yamlContent = [
+      'checkout:',
+      '  title: Nested label',
+      'checkout.title: Literal label',
+    ].join('\n');
+    const file = new File([yamlContent], 'en.yaml', { type: 'text/yaml' });
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Flattened key collision warning/i)).not.toBeNull();
+    });
+
+    expect(screen.getByText('/checkout/title')).not.toBeNull();
+    expect(screen.getByText('/checkout.title')).not.toBeNull();
+  });
 });

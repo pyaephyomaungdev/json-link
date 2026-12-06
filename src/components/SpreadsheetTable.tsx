@@ -96,6 +96,7 @@ interface SpreadsheetTableProps {
   onPointerMove?: (x: number, y: number) => void;
   onPointerLeave?: () => void;
   onScrollPositionChange?: (scrollLeft: number, scrollTop: number) => void;
+  ignoreExtraVariables?: boolean;
 }
 
 interface EditingCell {
@@ -153,6 +154,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
   onUpdateRowStatus,
   onBulkUpdateStatus,
   onBulkDeleteRows,
+  ignoreExtraVariables = false,
   filterMissingLang,
   onToggleFilterMissingLang,
   totalItemCount,
@@ -2024,7 +2026,10 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                         const sourceLang = languages.includes('en') ? 'en' : languages[0];
                         const sourceVal = item[sourceLang] || '';
                         const varValidation =
-                          lang !== sourceLang && val ? validateVariables(sourceVal, val) : { isValid: true, missingVariables: [] };
+                          lang !== sourceLang && val
+                            ? validateVariables(sourceVal, val)
+                            : { isValid: true, missingVariables: [], extraVariables: [] };
+                        const hasExtraVars = !ignoreExtraVariables && varValidation.extraVariables.length > 0;
 
                         const hasPrevious =
                           previousValues[item.key]?.[lang] !== undefined &&
@@ -2162,7 +2167,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                       </div>
 
                                       {/* Warning Badges & 1-Click Revert Button */}
-                                      {(isZawgyiCell || !varValidation.isValid || hasPrevious) && (
+                                      {(isZawgyiCell || !varValidation.isValid || hasExtraVars || hasPrevious) && (
                                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
                                           {hasPrevious && (
                                             <button
@@ -2199,6 +2204,15 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                             >
                                               <AlertTriangle className="size-3 text-amber-600 dark:text-amber-400 shrink-0" />
                                               <span>Missing {varValidation.missingVariables.join(', ')}</span>
+                                            </span>
+                                          )}
+                                          {hasExtraVars && (
+                                            <span
+                                              className="inline-flex items-center gap-1 text-xs bg-amber-500/15 text-amber-800 dark:text-amber-400 border border-dashed border-amber-500/40 px-1.5 py-0.5 rounded font-mono shrink-0 select-none"
+                                              title={`Warning: Extra variable(s) not in ${sourceLang.toUpperCase()}: ${varValidation.extraVariables.join(', ')}`}
+                                            >
+                                              <AlertTriangle className="size-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                                              <span>Extra {varValidation.extraVariables.join(', ')}</span>
                                             </span>
                                           )}
                                         </div>

@@ -151,6 +151,41 @@ describe('variables.ts', () => {
       expect(validateVariables(source, targetOk).isValid).toBe(true);
       expect(validateVariables(source, targetBad).isValid).toBe(false);
     });
+
+    it('reports extra placeholders in extraVariables without failing isValid', () => {
+      const result = validateVariables('Found {count} items', '找到 {count} 条 {extra}');
+      expect(result.isValid).toBe(true);
+      expect(result.missingVariables).toEqual([]);
+      expect(result.extraVariables).toEqual(['{extra}']);
+    });
+
+    it('reports missing placeholders even when extra placeholders are absent', () => {
+      const result = validateVariables('Found {count} items', '找到条目');
+      expect(result.isValid).toBe(false);
+      expect(result.missingVariables).toEqual(['{count}']);
+      expect(result.extraVariables).toEqual([]);
+    });
+
+    it('reports both missing and extra placeholders when target replaces a variable', () => {
+      const result = validateVariables('Found {count} items', '找到 {extra} 条');
+      expect(result.isValid).toBe(false);
+      expect(result.missingVariables).toEqual(['{count}']);
+      expect(result.extraVariables).toEqual(['{extra}']);
+    });
+
+    it('detects extra placeholders even when source has no variables', () => {
+      const result = validateVariables('Found items', '找到 {extra} 条');
+      expect(result.isValid).toBe(true);
+      expect(result.missingVariables).toEqual([]);
+      expect(result.extraVariables).toEqual(['{extra}']);
+    });
+
+    it('accepts legitimate reordered placeholders with empty missing and extra arrays', () => {
+      const result = validateVariables('{author} found {count} items', '共找到 {count} 条（作者：{author}）');
+      expect(result.isValid).toBe(true);
+      expect(result.missingVariables).toEqual([]);
+      expect(result.extraVariables).toEqual([]);
+    });
   });
 
   describe('tokenizeVariables — additional edge cases', () => {
@@ -224,10 +259,12 @@ describe('variables.ts', () => {
       const withVarSource = 'Submit {name}::x';
       const ok = validateVariables(withVarSource, 'Substitute {name}');
       const collidingPair = validateVariables('Submit', '{name}::x {other}');
-      // {other} exists only in target (extra vars are not flagged), {name} present — but
+      // {name} and {other} exist only in target (reported in extraVariables, isValid stays true) —
       // crucially the collision-free cache must NOT return the other pair's result object.
       expect(ok).not.toBe(collidingPair);
       expect(ok.missingVariables).toEqual([]);
+      expect(collidingPair.isValid).toBe(true);
+      expect(collidingPair.extraVariables).toEqual(['{name}', '{other}']);
     });
 
     it('keeps cache memory bounded under repeated distinct inputs', () => {
