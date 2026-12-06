@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { onSameTabLinkClick } from '@/lib/sameTabLink';
 import { Logo } from '@/components/Logo';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -18,6 +19,8 @@ interface NotFoundPageProps {
   onToggleTheme: () => void;
   onOpenDocs?: () => void;
   onOpenAbout?: () => void;
+  docsHref?: string;
+  aboutHref?: string;
 }
 
 export function NotFoundPage({
@@ -26,6 +29,8 @@ export function NotFoundPage({
   onToggleTheme,
   onOpenDocs,
   onOpenAbout,
+  docsHref = '/docs',
+  aboutHref = '/about',
 }: NotFoundPageProps) {
   const [currentPath, setCurrentPath] = useState('');
 
@@ -144,9 +149,9 @@ export function NotFoundPage({
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={onOpenDocs ? onOpenDocs : onBack}
+            <a
+              href={docsHref}
+              onClick={(e) => onSameTabLinkClick(e, onOpenDocs ? onOpenDocs : onBack)}
               className="w-full text-left p-4 rounded-xl border border-border bg-card hover:border-primary/50 hover:bg-muted/20 transition-colors cursor-pointer group shadow-xs space-y-2"
             >
               <div className="size-8 rounded-lg bg-muted text-foreground flex items-center justify-center">
@@ -160,12 +165,12 @@ export function NotFoundPage({
                   Browse quick start, format guides & keyboard shortcuts.
                 </p>
               </div>
-            </button>
+            </a>
 
             {onOpenAbout && (
-              <button
-                type="button"
-                onClick={onOpenAbout}
+              <a
+                href={aboutHref}
+                onClick={(e) => onSameTabLinkClick(e, onOpenAbout)}
                 className="w-full text-left p-4 rounded-xl border border-border bg-card hover:border-primary/50 hover:bg-muted/20 transition-colors cursor-pointer group shadow-xs space-y-2"
               >
                 <div className="size-8 rounded-lg bg-muted text-foreground flex items-center justify-center">
@@ -179,7 +184,7 @@ export function NotFoundPage({
                     Read about offline privacy, architecture & highlights.
                   </p>
                 </div>
-              </button>
+              </a>
             )}
           </div>
 
