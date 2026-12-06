@@ -57,7 +57,7 @@ interface DocsPageProps {
   onToggleTheme: () => void;
 }
 
-const APP_VERSION = 'v1.2.0';
+const APP_VERSION = 'v1.2.1';
 const GITHUB_URL = 'https://github.com/pyaephyomaungdev/json-link';
 
 export type DocSectionId =

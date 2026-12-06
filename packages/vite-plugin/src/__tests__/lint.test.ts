@@ -37,6 +37,19 @@ describe('Localization Linter (jsonlink lint)', () => {
         extractPlaceholders('{count, plural, one{# item} other{# items}}')
       ).toEqual(['count', '#']);
     });
+
+    it('runs in linear time on unclosed ICU strings without polynomial ReDoS backtracking', () => {
+      const start = performance.now();
+      expect(extractPlaceholders('{{-,date,' + ' '.repeat(50_000))).toEqual([]);
+      expect(extractPlaceholders('{a,date,'.repeat(5_000))).toEqual([]);
+      const elapsedMs = performance.now() - start;
+
+      expect(elapsedMs).toBeLessThan(500);
+      expect(extractPlaceholders('{amount, number, currency} {d, date, short}')).toEqual([
+        'amount, number, currency',
+        'd, date, short',
+      ]);
+    });
   });
 
   describe('isZawgyiDetected', () => {

@@ -179,5 +179,18 @@ describe('translationEngine.ts (Deep Module Interface)', () => {
       expect(translationEngine.isEffectivelyMissing('')).toBe(true);
       expect(translationEngine.inspect('a', 'a').effectiveState).toBe('valid');
     });
+
+    it('extractVariables runs in linear time on unclosed ICU strings without ReDoS backtracking', () => {
+      const start = performance.now();
+      expect(extractVariables('{{-,date,' + ' '.repeat(50_000))).toEqual([]);
+      expect(extractVariables('{a,date,'.repeat(5_000))).toEqual([]);
+      const elapsedMs = performance.now() - start;
+
+      expect(elapsedMs).toBeLessThan(500);
+      expect(extractVariables('{amount, number, currency} {d, date, short}')).toEqual([
+        '{amount, number, currency}',
+        '{d, date, short}',
+      ]);
+    });
   });
 });

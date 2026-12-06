@@ -40,7 +40,7 @@ interface AboutPageProps {
   onOpenLegal?: (tab: 'privacy' | 'terms' | 'cookies') => void;
 }
 
-const APP_VERSION = 'v1.2.0';
+const APP_VERSION = 'v1.2.1';
 const GITHUB_URL = 'https://github.com/pyaephyomaungdev/json-link';
 const LIVE_URL = 'https://json-link.pages.dev';
 
