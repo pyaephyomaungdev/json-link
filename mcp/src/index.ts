@@ -85,6 +85,66 @@ function unescapeQuotedString(s: string): string {
   });
 }
 
+function scanIosStrings(raw: string): Array<{ key: string; value: string }> {
+  const items: Array<{ key: string; value: string }> = [];
+  const len = raw.length;
+  let i = 0;
+
+  const readQuoted = (): string | null => {
+    if (i >= len || raw[i] !== '"') return null;
+    i++; // skip opening quote
+    const start = i;
+    while (i < len) {
+      const ch = raw[i];
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        const inner = raw.slice(start, i);
+        i++; // skip closing quote
+        return inner;
+      }
+      i++;
+    }
+    return null;
+  };
+
+  while (i < len) {
+    if (raw[i] === '/' && raw[i + 1] === '*') {
+      const end = raw.indexOf('*/', i + 2);
+      i = end === -1 ? len : end + 2;
+      continue;
+    }
+    if (raw[i] === '/' && raw[i + 1] === '/') {
+      const end = raw.indexOf('\n', i + 2);
+      i = end === -1 ? len : end + 1;
+      continue;
+    }
+    if (raw[i] !== '"') {
+      i++;
+      continue;
+    }
+    const keyRaw = readQuoted();
+    if (keyRaw === null) break;
+    while (i < len && /\s/.test(raw[i])) i++;
+    if (raw[i] !== '=') continue;
+    i++;
+    while (i < len && /\s/.test(raw[i])) i++;
+    const valRaw = readQuoted();
+    if (valRaw === null) continue;
+    while (i < len && /\s/.test(raw[i])) i++;
+    if (raw[i] !== ';') continue;
+    i++;
+    items.push({
+      key: unescapeQuotedString(keyRaw),
+      value: unescapeQuotedString(valRaw),
+    });
+  }
+
+  return items;
+}
+
 function extractTagContent(xml: string, tagName: string): string | null {
   const lower = xml.toLowerCase();
   const openPrefix = `<${tagName.toLowerCase()}`;
@@ -431,21 +491,15 @@ export function handleToolCall(name: string, args: any): any {
       }
 
       // 2. iOS Localizable.strings
-      if (/"([^"\\]*(?:\\.[^"\\]*)*)"\s*=\s*"([^"\\]*(?:\\.[^"\\]*)*)"\s*;/.test(raw)) {
-        const regex = /"([^"\\]*(?:\\.[^"\\]*)*)"\s*=\s*"([^"\\]*(?:\\.[^"\\]*)*)"\s*;/g;
-        const items: Array<{ key: string; value: string }> = [];
-        let match;
-        while ((match = regex.exec(raw)) !== null) {
-          items.push({
-            key: unescapeQuotedString(match[1]),
-            value: unescapeQuotedString(match[2]),
-          });
+      if (fileExt === '.strings' || (raw.includes('=') && raw.includes('";'))) {
+        const items = scanIosStrings(raw);
+        if (items.length > 0 || fileExt === '.strings') {
+          return {
+            type: 'ios-strings',
+            totalKeys: items.length,
+            items,
+          };
         }
-        return {
-          type: 'ios-strings',
-          totalKeys: items.length,
-          items,
-        };
       }
 
       // 3. XLIFF (.xlf, .xliff)

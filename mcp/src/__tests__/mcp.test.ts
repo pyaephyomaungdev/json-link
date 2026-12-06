@@ -111,5 +111,17 @@ describe('@jsonlink/mcp server & tools', () => {
       });
       expect(poRes.fileContent).toContain('#. Line 1\n#. Line 2\n');
     });
+
+    it('parses iOS .strings linearly without ReDoS backtracking on pathological quotes', () => {
+      const valid = '/* comment */\n"app.title" = "Hello \\"World\\"";\n';
+      const parsed = handleToolCall('read_translations', { content: valid });
+      expect(parsed.type).toBe('ios-strings');
+      expect(parsed.items[0]).toEqual({ key: 'app.title', value: 'Hello "World"' });
+
+      const start = performance.now();
+      const pathological = '"\\a' + '\\"\\a'.repeat(10_000) + ' = ";';
+      handleToolCall('read_translations', { content: pathological, filePath: undefined });
+      expect(performance.now() - start).toBeLessThan(200);
+    });
   });
 });
