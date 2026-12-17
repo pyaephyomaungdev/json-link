@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **OAuth & GitHub Client Test Coverage**:
   - Added unit tests in `functions/__tests__/githubOAuth.test.mjs`, `src/lib/__tests__/github.test.ts`, and `src/components/__tests__/GitHubSyncModal.test.tsx`.
 
+### Fixed
+- **Local AI CSP Allowance**: Updated `public/_headers` `connect-src` to allow `http://localhost:*` and `http://127.0.0.1:*` so local Ollama / LM Studio endpoints work in production deployments.
+- **Export Metadata Preservation**: Preserved per-project `githubSync` metadata when exporting `.jsonlink` files via `SaveProjectModal`, `ExitConfirmDialog`, and `ShareModal`.
+
 ---
 
 ## [1.2.2] - 2026-12-07

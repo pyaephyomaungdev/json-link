@@ -2668,6 +2668,7 @@ export function App() {
             languages={languages}
             onConfirmExit={handleConfirmExit}
             defaultProjectName={projectName}
+            githubSyncConfig={githubSyncConfig}
           />
         )}
 
@@ -2678,6 +2679,7 @@ export function App() {
             items={items}
             languages={languages}
             defaultProjectName={projectName}
+            githubSyncConfig={githubSyncConfig}
           />
         )}
 
@@ -2688,6 +2690,7 @@ export function App() {
             items={items}
             languages={languages}
             projectName={projectName}
+            githubSyncConfig={githubSyncConfig}
           />
         )}
 

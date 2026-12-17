@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Download, Check, Lock, Eye, EyeOff, AlertTriangle, AlertCircle } from 'lucide-react';
-import { TranslationItem } from '@/types';
+import { GitHubProjectConfig, TranslationItem } from '@/types';
 import { exportProjectFile, saveLocalDraft } from '@/lib/project';
 import { evaluatePasswordStrength } from '@/lib/passwordStrength';
 
@@ -22,6 +22,7 @@ interface SaveProjectModalProps {
   items: TranslationItem[];
   languages: string[];
   defaultProjectName?: string;
+  githubSyncConfig?: GitHubProjectConfig;
 }
 
 export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
@@ -30,6 +31,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
   items,
   languages,
   defaultProjectName,
+  githubSyncConfig,
 }) => {
   const [projectName, setProjectName] = useState(defaultProjectName || 'translations-backup');
   const [saved, setSaved] = useState(false);
@@ -64,8 +66,13 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
     if (enablePassword && (!password.trim() || password !== confirmPassword)) return;
     const filename = projectName.trim() || 'translations-backup';
     const effectivePw = enablePassword && password.trim() ? password.trim() : undefined;
-    await exportProjectFile(filename, items, languages, effectivePw);
-    saveLocalDraft(filename, items, languages);
+    if (githubSyncConfig) {
+      await exportProjectFile(filename, items, languages, effectivePw, githubSyncConfig);
+      saveLocalDraft(filename, items, languages, githubSyncConfig);
+    } else {
+      await exportProjectFile(filename, items, languages, effectivePw);
+      saveLocalDraft(filename, items, languages);
+    }
     setSaved(true);
     setTimeout(() => {
       setSaved(false);

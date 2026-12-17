@@ -25,7 +25,7 @@ import {
   Eye,
   EyeOff,
 } from 'lucide-react';
-import { TranslationItem } from '@/types';
+import { GitHubProjectConfig, TranslationItem } from '@/types';
 import { buildShareUrl } from '@/lib/shareUrl';
 import { exportProjectFile, buildProjectFileContent } from '@/lib/project';
 import { evaluatePasswordStrength } from '@/lib/passwordStrength';
@@ -36,6 +36,7 @@ interface ShareModalProps {
   items: TranslationItem[];
   languages: string[];
   projectName: string;
+  githubSyncConfig?: GitHubProjectConfig;
 }
 
 export const ShareModal: React.FC<ShareModalProps> = ({
@@ -44,6 +45,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   items,
   languages,
   projectName,
+  githubSyncConfig,
 }) => {
   const [activeTab, setActiveTab] = useState<'url' | 'file'>('file');
   const [shareUrl, setShareUrl] = useState<string>('');
@@ -129,7 +131,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     if (enablePassword && !password.trim()) return;
     const filename = projectName.trim() || 'translations';
     const effectivePw = enablePassword && password.trim() ? password.trim() : undefined;
-    await exportProjectFile(filename, items, languages, effectivePw);
+    if (githubSyncConfig) {
+      await exportProjectFile(filename, items, languages, effectivePw, githubSyncConfig);
+    } else {
+      await exportProjectFile(filename, items, languages, effectivePw);
+    }
   };
 
   const handleNativeShare = async () => {
@@ -138,7 +144,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     try {
       const filename = `${projectName.trim() || 'translations'}.jsonlink`;
       const effectivePw = enablePassword && password.trim() ? password.trim() : undefined;
-      const jsonContent = await buildProjectFileContent(projectName, items, languages, effectivePw);
+      const jsonContent = githubSyncConfig
+        ? await buildProjectFileContent(projectName, items, languages, effectivePw, githubSyncConfig)
+        : await buildProjectFileContent(projectName, items, languages, effectivePw);
       const file = new File([jsonContent], filename, { type: 'application/json' });
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {

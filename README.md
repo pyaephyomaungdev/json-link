@@ -319,7 +319,22 @@ npm run create:build
 All notable changes to **JSON Link** are documented here and tracked in [CHANGELOG.md](CHANGELOG.md). The project adheres to [Semantic Versioning](https://semver.org/).
 
 <details open>
-<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.3] - 2026-12-17 — Stateless GitHub OAuth Sign-In & Repository Picker</strong> (Latest Release)</summary>
+<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.3] - 2026-12-17 — GitHub OAuth, Per-Project Sync, Multi-Provider AI, Max Length &amp; Key Scanner</strong> (Latest Release)</summary>
+
+#### Added
+* **Stateless GitHub OAuth Sign-In & Repository Picker**: 1-click GitHub OAuth popup flow via Cloudflare Pages Functions (`/api/github/status`, `/api/github/auth`, `/api/github/callback`) with `HttpOnly; SameSite=Lax; Secure` state cookies, CSP-safe external callback script, `repo` / `public_repo` scope toggle, searchable Repository Picker, and preserved PAT fallback.
+* **Per-Project GitHub Sync Connections**: Non-secret `githubSync` metadata (`repo`, `branch`, `targetFolder`, `targetFormat`, `lastSyncedAt`) persisted in `.jsonlink` files, local drafts, and Recent Projects, plus a **Saved Project Connections** quick-switcher, workspace header linked-repo pill, **Pre-PR Changes Preview** diff counts, and **Only include Approved keys** PR filtering.
+* **Multi-Provider AI Translation**: Support for OpenRouter, Google Gemini OpenAI-compatible API, local Ollama (`http://localhost:11434/v1`), and custom OpenAI-compatible endpoints in `AiTranslateModal`.
+* **Per-Key Character Limits (`maxLength`)**: Optional max-character limit in `AddKeyDialog`, inline character-count badges in `SpreadsheetTable`, and `max-length` warnings in the QA Linter.
+* **Source Code Key Scanner (`jsonlink lint --scan`)**: `--scan <srcDir>` flag in `@jsonlink/vite-plugin` CLI to detect `missing_in_locales` errors and `unused_key` warnings against source code `t(...)` calls.
+
+#### Fixed
+* **Local Ollama CSP & Export Metadata**: Allowed `http://localhost:*` and `http://127.0.0.1:*` in `public/_headers` `connect-src` for local AI providers, and preserved `githubSync` metadata when exporting `.jsonlink` files from Save, Exit, and Share modals.
+
+</details>
+
+<details>
+<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.2] - 2026-12-07 — XLIFF &amp; GNU gettext, CRDT Array Diffing, ICU Engine, Performance &amp; Security Hardening</strong> (Click to expand)</summary>
 
 #### Added
 * **XLIFF 1.2 & 2.0 Bidirectional Support**: Complete parser and generator for `.xlf` and `.xliff` translation formats, preserving translation unit IDs, sources, targets, and developer comments for professional CAT tools.
