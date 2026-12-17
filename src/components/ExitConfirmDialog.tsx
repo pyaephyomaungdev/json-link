@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Download, ArrowLeft, Lock, Eye, EyeOff, AlertTriangle, AlertCircle } from 'lucide-react';
-import { TranslationItem } from '@/types';
+import { GitHubProjectConfig, TranslationItem } from '@/types';
 import { exportProjectFile } from '@/lib/project';
 import { evaluatePasswordStrength } from '@/lib/passwordStrength';
 
@@ -23,6 +23,7 @@ interface ExitConfirmDialogProps {
   languages: string[];
   onConfirmExit: () => void;
   defaultProjectName?: string;
+  githubSyncConfig?: GitHubProjectConfig;
 }
 
 export const ExitConfirmDialog: React.FC<ExitConfirmDialogProps> = ({
@@ -32,6 +33,7 @@ export const ExitConfirmDialog: React.FC<ExitConfirmDialogProps> = ({
   languages,
   onConfirmExit,
   defaultProjectName,
+  githubSyncConfig,
 }) => {
   const [projectName, setProjectName] = useState(defaultProjectName || 'my-translations');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -71,7 +73,11 @@ export const ExitConfirmDialog: React.FC<ExitConfirmDialogProps> = ({
     setIsProcessing(true);
     const filename = projectName.trim() || 'my-translations';
     const effectivePw = enablePassword && password.trim() ? password.trim() : undefined;
-    await exportProjectFile(filename, items, languages, effectivePw);
+    if (githubSyncConfig) {
+      await exportProjectFile(filename, items, languages, effectivePw, githubSyncConfig);
+    } else {
+      await exportProjectFile(filename, items, languages, effectivePw);
+    }
     onOpenChange(false);
     onConfirmExit();
   };

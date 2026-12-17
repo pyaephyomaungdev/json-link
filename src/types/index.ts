@@ -4,7 +4,10 @@ export interface TranslationItem {
   key: string;
   description?: string; // Developer context, usage notes, or translator comment
   status?: RowStatus; // Workflow review status
-  [lang: string]: string | undefined; // e.g. en: "Retry", my: "ထပ်ကြိုးစားမည်"
+  maxLength?: number; // Optional character limit for UI/mobile labels
+  contextUrl?: string; // Optional Figma/screenshot/reference URL for translators
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [lang: string]: any; // e.g. en: "Retry", my: "ထပ်ကြိုးစားမည်"
 }
 
 export interface LanguageMeta {
@@ -46,6 +49,24 @@ export interface ImportSummary {
   sampleKeys: string[];
 }
 
+export type GitHubSyncFormat =
+  | 'json-nested'
+  | 'json-flat'
+  | 'arb'
+  | 'yaml'
+  | 'xml'
+  | 'strings'
+  | 'xliff'
+  | 'po';
+
+export interface GitHubProjectConfig {
+  repo: string;
+  branch?: string;
+  targetFolder?: string;
+  targetFormat?: GitHubSyncFormat;
+  lastSyncedAt?: string;
+}
+
 export interface JsonLinkProject {
   format: 'jsonlink';
   version: string;
@@ -53,4 +74,5 @@ export interface JsonLinkProject {
   updatedAt: string;
   languages: string[];
   items: TranslationItem[];
+  githubSync?: GitHubProjectConfig;
 }

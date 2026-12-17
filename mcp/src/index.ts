@@ -10,6 +10,7 @@ import {
   unicodeToZawgyi,
   validateVariables,
   lintTranslations,
+  scanSourceKeys,
   exportFormat,
   TranslationItem,
 } from './tools.js';
@@ -243,6 +244,10 @@ const TOOLS_MANIFEST = [
           type: 'boolean',
           description: 'Suppress warnings for extra placeholders present in target but not in source (default: false)',
         },
+        scanDir: {
+          type: 'string',
+          description: 'Optional workspace-relative source directory to scan for t(...) calls and report unused/missing keys',
+        },
       },
     },
   },
@@ -377,7 +382,7 @@ export function handleToolCall(name: string, args: any): any {
         const langSet = new Set<string>();
         items.forEach(i => {
           Object.keys(i).forEach(k => {
-            if (k !== 'key' && k !== 'description' && k !== 'status') {
+            if (k !== 'key' && k !== 'description' && k !== 'status' && k !== 'maxLength' && k !== 'contextUrl') {
               langSet.add(k);
             }
           });
@@ -385,8 +390,21 @@ export function handleToolCall(name: string, args: any): any {
         languages = Array.from(langSet);
       }
 
+      let usedKeys: string[] | undefined;
+      if (typeof args.scanDir === 'string' && args.scanDir.trim()) {
+        const cwd = path.resolve(process.cwd());
+        const resolvedScanDir = path.resolve(cwd, args.scanDir.trim());
+        if (resolvedScanDir !== cwd && !resolvedScanDir.startsWith(cwd + path.sep)) {
+          return { error: 'Access denied: scanDir must remain within the workspace root.' };
+        }
+        if (fs.existsSync(resolvedScanDir)) {
+          usedKeys = scanSourceKeys(resolvedScanDir);
+        }
+      }
+
       const report = lintTranslations(items, languages, args.sourceLang || 'en', {
         ignoreExtraVariables: Boolean(args.ignoreExtraVariables),
+        usedKeys,
       });
       return {
         totalKeys: items.length,

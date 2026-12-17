@@ -46,7 +46,9 @@ import {
   Globe,
   Eye,
   Code2,
+  ExternalLink,
 } from 'lucide-react';
+import { sanitizeContextUrl } from '@/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -81,6 +83,8 @@ interface SpreadsheetTableProps {
   allItems?: TranslationItem[];
   onOpenAiTranslate?: (targetLang?: string, targetKey?: string, targetKeys?: string[]) => void;
   onUpdateRowStatus?: (key: string, status: RowStatus) => void;
+  onUpdateMaxLength?: (key: string, maxLength?: number) => void;
+  onUpdateContextUrl?: (key: string, contextUrl?: string) => void;
   onBulkUpdateStatus?: (keys: string[], status: RowStatus) => void;
   onBulkDeleteRows?: (keys: string[]) => void;
   filterMissingLang?: string | null;
@@ -152,6 +156,8 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
   allItems,
   onOpenAiTranslate,
   onUpdateRowStatus,
+  onUpdateMaxLength,
+  onUpdateContextUrl,
   onBulkUpdateStatus,
   onBulkDeleteRows,
   ignoreExtraVariables = false,
@@ -170,6 +176,8 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
   onScrollPositionChange,
 }) => {
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
+  const [maxLengthEdit, setMaxLengthEdit] = useState<{ key: string; value: string } | null>(null);
+  const [contextUrlEdit, setContextUrlEdit] = useState<{ key: string; value: string; error?: string } | null>(null);
   const [selectedCell, setSelectedCell] = useState<SelectedCell | null>(() => {
     if (items.length > 0) {
       return { key: items[0].key, field: 'key', colIndex: 0, rowIndex: 0 };
@@ -397,6 +405,15 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
   const [showDescription, setShowDescription] = useState<boolean>(() => {
     return items.some(i => i.description && i.description.trim() !== '');
   });
+
+  const allLangsExplicit =
+    languages.length > 0 && languages.every(lang => columnWidths[lang] !== undefined);
+  const totalTableWidth =
+    ROW_NUM_WIDTH +
+    KEY_COL_WIDTH +
+    (showDescription ? DESC_COL_WIDTH : 0) +
+    languages.reduce((sum, lang) => sum + getLangColWidth(lang), 0) +
+    MENU_COL_WIDTH;
 
   // Clamp selectedCell column index when columns change (e.g. description toggled off)
   useEffect(() => {
@@ -1337,8 +1354,11 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
             onPointerLeave?.();
           }}
         >
-          <table className="min-w-full w-max border-separate border-spacing-0 text-left">
-          {/* Column widths group to ensure columns never squish on multiple languages */}
+          <table
+            style={allLangsExplicit ? { width: totalTableWidth } : { width: '100%', minWidth: totalTableWidth }}
+            className="table-fixed border-separate border-spacing-0 text-left"
+          >
+          {/* Column widths group to ensure columns never squish or jump on scroll */}
           <colgroup>
             <col style={{ width: ROW_NUM_WIDTH, minWidth: ROW_NUM_WIDTH }} />
             <col style={{ width: KEY_COL_WIDTH, minWidth: KEY_COL_WIDTH }} />
@@ -1346,7 +1366,10 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
               <col style={{ width: DESC_COL_WIDTH, minWidth: DESC_COL_WIDTH }} />
             )}
             {languages.map(lang => (
-              <col key={lang} style={{ width: getLangColWidth(lang), minWidth: getLangColWidth(lang) }} />
+              <col
+                key={lang}
+                style={columnWidths[lang] !== undefined ? { width: columnWidths[lang] } : undefined}
+              />
             ))}
             <col style={{ width: MENU_COL_WIDTH, minWidth: MENU_COL_WIDTH }} />
           </colgroup>
@@ -1557,7 +1580,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                   <th
                     key={lang}
                     style={{
-                      width: currentWidth,
+                      width: columnWidths[lang],
                       minWidth: currentWidth,
                       left: langLeft,
                     }}
@@ -1910,7 +1933,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                               });
                             }}
                             onContextMenu={(e) => handleCellContextMenu(e, item.key, 'key', rowIdx, 0)}
-                            className={`py-1.5 px-3 font-mono text-xs ${isRowSelected
+                            className={`py-1.5 px-3 font-mono text-xs overflow-hidden ${isRowSelected
                                 ? 'bg-primary/10 dark:bg-primary/20 group-hover:bg-primary/15 dark:group-hover:bg-primary/25'
                                 : 'bg-card group-hover:bg-muted hover:!bg-muted'
                               } ${isKeyFrozen ? 'sticky z-15' : 'relative z-0'} border-b border-border transition-colors cursor-pointer ${getFreezeLineClass(isKeyLastFrozen)} ${isKeySelected
@@ -1942,14 +1965,29 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                               />
                             ) : (
                               <div
-                                className="group/keycell flex items-center justify-between gap-1.5 cursor-pointer"
+                                className="group/keycell flex items-center justify-between gap-1.5 min-w-0 cursor-pointer"
                                 onDoubleClick={() => handleStartEdit(item.key, 'key', item.key)}
                                 title="Double-click to edit key name"
                               >
                                 <span className="font-semibold truncate text-foreground">
                                   {item.key}
                                 </span>
-                                <Pencil className="size-3 text-muted-foreground/40 opacity-0 group-hover/keycell:opacity-100 transition-opacity shrink-0" />
+                                <span className="inline-flex items-center gap-1 shrink-0">
+                                  {sanitizeContextUrl(item.contextUrl) && (
+                                    <a
+                                      href={sanitizeContextUrl(item.contextUrl)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={e => e.stopPropagation()}
+                                      className="p-0.5 rounded text-primary hover:bg-primary/10 transition-colors"
+                                      title={`Open context link: ${item.contextUrl}`}
+                                      aria-label={`Open context link for ${item.key}`}
+                                    >
+                                      <ExternalLink className="size-3" />
+                                    </a>
+                                  )}
+                                  <Pencil className="size-3 text-muted-foreground/40 opacity-0 group-hover/keycell:opacity-100 transition-opacity shrink-0" />
+                                </span>
                               </div>
                             )}
                           </td>
@@ -2072,7 +2110,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                             data-cell-field={lang}
                             dir={isRtl ? 'rtl' : 'ltr'}
                             style={{
-                              width: getLangColWidth(lang),
+                              width: columnWidths[lang],
                               minWidth: getLangColWidth(lang),
                               left: langLeft,
                             }}
@@ -2250,6 +2288,22 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                       Missing
                                     </span>
                                   )}
+                                  {typeof item.maxLength === 'number' && item.maxLength > 0 && val && (
+                                    <span
+                                      className={`mt-1 inline-flex items-center px-1.5 py-0.5 rounded font-mono text-[10px] font-medium border ${
+                                        val.length > item.maxLength
+                                          ? 'bg-destructive/15 text-destructive border-destructive/30'
+                                          : 'bg-muted text-muted-foreground border-border'
+                                      }`}
+                                      title={
+                                        val.length > item.maxLength
+                                          ? `Exceeds max length (${val.length}/${item.maxLength} chars)`
+                                          : `Character count (${val.length}/${item.maxLength} chars)`
+                                      }
+                                    >
+                                      {val.length}/{item.maxLength}
+                                    </span>
+                                  )}
                                 </div>
                                 <Pencil className="size-3 text-muted-foreground/35 opacity-0 group-hover/valcell:opacity-100 transition-opacity shrink-0 mt-0.5" />
                               </div>
@@ -2299,7 +2353,37 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                   <AlertCircle className="size-3.5" />
                                   Mark Needs Review ({selectedRowKeys.size})
                                 </DropdownMenuItem>
-                                {onOpenAiTranslate && (
+                                {onUpdateMaxLength && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setMaxLengthEdit({
+                                    key: item.key,
+                                    value: typeof item.maxLength === 'number' && item.maxLength > 0 ? String(item.maxLength) : '',
+                                  })
+                                }
+                                className="gap-2 cursor-pointer text-xs"
+                              >
+                                <Type className="size-3.5 text-muted-foreground" />
+                                {typeof item.maxLength === 'number' && item.maxLength > 0
+                                  ? `Max Length (${item.maxLength})`
+                                  : 'Set Max Length'}
+                              </DropdownMenuItem>
+                            )}
+                            {onUpdateContextUrl && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setContextUrlEdit({
+                                    key: item.key,
+                                    value: item.contextUrl || '',
+                                  })
+                                }
+                                className="gap-2 cursor-pointer text-xs"
+                              >
+                                <ExternalLink className="size-3.5 text-muted-foreground" />
+                                {item.contextUrl ? 'Edit Context Link' : 'Set Context Link'}
+                              </DropdownMenuItem>
+                            )}
+                            {onOpenAiTranslate && (
                                   <DropdownMenuItem
                                     onClick={handleBulkAiTranslate}
                                     className="gap-2 cursor-pointer text-xs"
@@ -2330,6 +2414,36 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                   <DropdownMenuSeparator />
                                 </>
                               )
+                            )}
+                            {onUpdateMaxLength && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setMaxLengthEdit({
+                                    key: item.key,
+                                    value: typeof item.maxLength === 'number' && item.maxLength > 0 ? String(item.maxLength) : '',
+                                  })
+                                }
+                                className="gap-2 cursor-pointer text-xs"
+                              >
+                                <Type className="size-3.5 text-muted-foreground" />
+                                {typeof item.maxLength === 'number' && item.maxLength > 0
+                                  ? `Max Length (${item.maxLength})`
+                                  : 'Set Max Length'}
+                              </DropdownMenuItem>
+                            )}
+                            {onUpdateContextUrl && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setContextUrlEdit({
+                                    key: item.key,
+                                    value: item.contextUrl || '',
+                                  })
+                                }
+                                className="gap-2 cursor-pointer text-xs"
+                              >
+                                <ExternalLink className="size-3.5 text-muted-foreground" />
+                                {item.contextUrl ? 'Edit Context Link' : 'Set Context Link'}
+                              </DropdownMenuItem>
                             )}
                             {onOpenAiTranslate && (
                               <DropdownMenuItem
@@ -3031,6 +3145,138 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
           </button>
         </div>
       )}
+
+      {/* Inline Max Length Edit Dialog */}
+      <Dialog open={Boolean(maxLengthEdit)} onOpenChange={open => !open && setMaxLengthEdit(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold">Set Max Character Limit</DialogTitle>
+            <DialogDescription className="text-xs font-mono truncate">
+              {maxLengthEdit?.key}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-2 text-xs">
+            <label htmlFor="inline-max-length-input" className="text-xs font-medium text-foreground block">
+              Max Characters (leave empty to remove limit)
+            </label>
+            <Input
+              id="inline-max-length-input"
+              type="number"
+              min={1}
+              value={maxLengthEdit?.value ?? ''}
+              onChange={e =>
+                setMaxLengthEdit(prev => (prev ? { ...prev, value: e.target.value } : null))
+              }
+              placeholder="e.g. 24"
+              className="font-mono text-xs"
+            />
+          </DialogBody>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (maxLengthEdit && onUpdateMaxLength) {
+                  onUpdateMaxLength(maxLengthEdit.key, undefined);
+                }
+                setMaxLengthEdit(null);
+              }}
+              className="text-xs cursor-pointer"
+            >
+              Clear Limit
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                if (maxLengthEdit && onUpdateMaxLength) {
+                  const parsed = parseInt(maxLengthEdit.value.trim(), 10);
+                  onUpdateMaxLength(
+                    maxLengthEdit.key,
+                    Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+                  );
+                }
+                setMaxLengthEdit(null);
+              }}
+              className="text-xs cursor-pointer"
+            >
+              Save Limit
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Inline Context Link Edit Dialog */}
+      <Dialog open={Boolean(contextUrlEdit)} onOpenChange={open => !open && setContextUrlEdit(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold">Set Visual Context Link</DialogTitle>
+            <DialogDescription className="text-xs font-mono truncate">
+              {contextUrlEdit?.key}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-2 text-xs">
+            <label htmlFor="inline-context-url-input" className="text-xs font-medium text-foreground block">
+              Figma / Screenshot URL (http:// or https://)
+            </label>
+            <Input
+              id="inline-context-url-input"
+              type="url"
+              value={contextUrlEdit?.value ?? ''}
+              onChange={e =>
+                setContextUrlEdit(prev => (prev ? { ...prev, value: e.target.value, error: undefined } : null))
+              }
+              placeholder="https://figma.com/file/..."
+              className="font-mono text-xs"
+            />
+            {contextUrlEdit?.error && (
+              <p className="text-[11px] text-destructive font-medium">{contextUrlEdit.error}</p>
+            )}
+          </DialogBody>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (contextUrlEdit && onUpdateContextUrl) {
+                  onUpdateContextUrl(contextUrlEdit.key, undefined);
+                }
+                setContextUrlEdit(null);
+              }}
+              className="text-xs cursor-pointer"
+            >
+              Clear Link
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                if (!contextUrlEdit || !onUpdateContextUrl) return;
+                const trimmed = contextUrlEdit.value.trim();
+                if (!trimmed) {
+                  onUpdateContextUrl(contextUrlEdit.key, undefined);
+                  setContextUrlEdit(null);
+                  return;
+                }
+                const safe = sanitizeContextUrl(trimmed);
+                if (!safe) {
+                  setContextUrlEdit(prev =>
+                    prev ? { ...prev, error: 'Please enter a valid http:// or https:// URL.' } : null
+                  );
+                  return;
+                }
+                onUpdateContextUrl(contextUrlEdit.key, safe);
+                setContextUrlEdit(null);
+              }}
+              className="text-xs cursor-pointer"
+            >
+              Save Link
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

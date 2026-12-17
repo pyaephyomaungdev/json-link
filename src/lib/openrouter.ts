@@ -49,6 +49,89 @@ const LOCAL_KEY_API_KEY_ENC = 'jsonlink_openrouter_api_key_enc';
 const LOCAL_KEY_REMEMBER = 'jsonlink_openrouter_remember_key';
 const LEGACY_STORAGE_KEY_API_KEY = 'jsonlink_openrouter_api_key';
 const STORAGE_KEY_MODEL = 'jsonlink_openrouter_model';
+const STORAGE_KEY_PROVIDER = 'jsonlink_ai_provider';
+const STORAGE_KEY_CUSTOM_BASE_URL = 'jsonlink_ai_custom_base_url';
+
+export type AiProviderId = 'openrouter' | 'gemini' | 'ollama' | 'custom';
+
+export function getStoredAiProvider(): AiProviderId {
+  try {
+    if (typeof localStorage === 'undefined') return 'openrouter';
+    const raw = localStorage.getItem(STORAGE_KEY_PROVIDER);
+    if (raw === 'openrouter' || raw === 'gemini' || raw === 'ollama' || raw === 'custom') {
+      return raw;
+    }
+  } catch {}
+  return 'openrouter';
+}
+
+export function saveAiProvider(provider: AiProviderId): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_PROVIDER, provider);
+    }
+  } catch {}
+}
+
+export function getStoredCustomBaseUrl(): string {
+  try {
+    if (typeof localStorage === 'undefined') return '';
+    return localStorage.getItem(STORAGE_KEY_CUSTOM_BASE_URL) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveCustomBaseUrl(url: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const trimmed = url.trim();
+      if (trimmed) {
+        localStorage.setItem(STORAGE_KEY_CUSTOM_BASE_URL, trimmed);
+      } else {
+        localStorage.removeItem(STORAGE_KEY_CUSTOM_BASE_URL);
+      }
+    }
+  } catch {}
+}
+
+/**
+ * Resolves the OpenAI-compatible chat completions endpoint for the chosen AI provider.
+ * Validates http:/https: scheme to prevent unsafe protocols.
+ */
+export function resolveAiEndpoint(
+  provider: AiProviderId = 'openrouter',
+  customBaseUrl?: string
+): string {
+  if (provider === 'openrouter') {
+    return 'https://openrouter.ai/api/v1/chat/completions';
+  }
+  if (provider === 'gemini') {
+    return 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+  }
+  const fallback = provider === 'ollama' ? 'http://localhost:11434/v1' : '';
+  const rawBase = (customBaseUrl || '').trim() || fallback;
+  if (!rawBase) {
+    throw new Error('Please enter a valid Base URL for the custom AI provider.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawBase);
+  } catch {
+    throw new Error('Invalid AI provider Base URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('AI provider Base URL must use http:// or https://.');
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  if (cleanPath.endsWith('/chat/completions')) {
+    return `${parsed.origin}${cleanPath}`;
+  }
+  if (cleanPath.endsWith('/v1')) {
+    return `${parsed.origin}${cleanPath}/chat/completions`;
+  }
+  return `${parsed.origin}${cleanPath}/v1/chat/completions`;
+}
 
 /**
  * Checks whether the user has opted to remember the API key on this device.
@@ -271,6 +354,8 @@ export interface TranslateBatchOptions {
   targetLang: string;
   items: TranslationRequestItem[];
   glossary?: GlossaryEntry[];
+  provider?: AiProviderId;
+  baseUrl?: string;
 }
 
 /**
@@ -412,7 +497,16 @@ export function estimateBatchTokenCost(
 async function executeSingleChunkTranslate(
   options: TranslateBatchOptions
 ): Promise<Record<string, string>> {
-  const { apiKey, items, targetLang, sourceLang = 'en', glossary, model } = options;
+  const {
+    apiKey,
+    items,
+    targetLang,
+    sourceLang = 'en',
+    glossary,
+    model,
+    provider = 'openrouter',
+    baseUrl,
+  } = options;
 
   const targetLangName = getLanguageDisplayName(targetLang);
   const sourceLangName = getLanguageDisplayName(sourceLang);
@@ -453,16 +547,24 @@ Strict Rules:
     }, {} as Record<string, string>);
   }
 
-  const response = await fetchWithBackoff('https://openrouter.ai/api/v1/chat/completions', {
+  const endpoint = resolveAiEndpoint(provider, baseUrl);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey.trim()) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+  if (provider === 'openrouter') {
+    headers['HTTP-Referer'] =
+      typeof window !== 'undefined' ? window.location?.origin || 'https://jsonlink.dev' : 'https://jsonlink.dev';
+    headers['X-Title'] = 'JSON Link Localization Tool';
+  }
+
+  const response = await fetchWithBackoff(endpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey.trim()}`,
-      'HTTP-Referer': typeof window !== 'undefined' ? window.location?.origin || 'https://jsonlink.dev' : 'https://jsonlink.dev',
-      'X-Title': 'JSON Link Localization Tool',
-    },
+    headers,
     body: JSON.stringify({
-      model: model || 'google/gemini-2.5-flash',
+      model: model || (provider === 'gemini' ? 'gemini-2.5-flash' : provider === 'ollama' ? 'llama3.2' : 'google/gemini-2.5-flash'),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: JSON.stringify(userPayload) },
@@ -477,7 +579,7 @@ Strict Rules:
     const errorData = await response.json().catch(() => ({}));
     const message =
       errorData?.error?.message ||
-      `OpenRouter API error (HTTP ${response.status}: ${response.statusText})`;
+      `AI API error (HTTP ${response.status}: ${response.statusText})`;
     throw new Error(message);
   }
 
@@ -485,7 +587,7 @@ Strict Rules:
   const rawContent = data?.choices?.[0]?.message?.content;
 
   if (!rawContent) {
-    throw new Error('Received empty response from OpenRouter.');
+    throw new Error(`Received empty response from ${provider}.`);
   }
 
   const expectedKeys = items.map(it => it.key);
@@ -497,11 +599,21 @@ Strict Rules:
  * Automatically chunks requests into batches of 25 with bounded concurrency to avoid token limit overflow.
  */
 export async function translateBatchWithOpenRouter(
-  options: TranslateBatchOptions
+  options: TranslateBatchOptions,
+  providerOptions?: { provider?: AiProviderId; baseUrl?: string }
 ): Promise<Record<string, string>> {
-  const { apiKey, items } = options;
-  if (!apiKey.trim()) {
-    throw new Error('Please provide an OpenRouter API key.');
+  const effectiveOptions: TranslateBatchOptions = {
+    ...options,
+    provider: providerOptions?.provider ?? options.provider ?? 'openrouter',
+    baseUrl: providerOptions?.baseUrl ?? options.baseUrl,
+  };
+  const { apiKey, items, provider } = effectiveOptions;
+  if ((provider === 'openrouter' || provider === 'gemini') && !apiKey.trim()) {
+    throw new Error(
+      provider === 'gemini'
+        ? 'Please provide a Gemini API key.'
+        : 'Please provide an OpenRouter API key.'
+    );
   }
 
   if (items.length === 0) {
@@ -509,7 +621,7 @@ export async function translateBatchWithOpenRouter(
   }
 
   if (items.length <= BATCH_CHUNK_SIZE) {
-    return executeSingleChunkTranslate(options);
+    return executeSingleChunkTranslate(effectiveOptions);
   }
 
   // Chunk items into slices of BATCH_CHUNK_SIZE
@@ -523,7 +635,7 @@ export async function translateBatchWithOpenRouter(
   for (let i = 0; i < chunks.length; i += 2) {
     const pair = chunks.slice(i, i + 2);
     const pairOutputs = await Promise.all(
-      pair.map(chunk => executeSingleChunkTranslate({ ...options, items: chunk }))
+      pair.map(chunk => executeSingleChunkTranslate({ ...effectiveOptions, items: chunk }))
     );
     for (const chunkRes of pairOutputs) {
       Object.assign(results, chunkRes);

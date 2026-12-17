@@ -485,6 +485,52 @@ export function findFuzzyMemoryMatches(
     .slice(0, limit);
 }
 
+/**
+ * Auto-fills empty/missing target cells in `items` using exact (case-insensitive)
+ * Translation Memory matches for `sourceLang` without overwriting existing translations.
+ */
+export function autoFillMissingFromMemory(
+  items: TranslationItem[],
+  languages: string[],
+  sourceLang = 'en'
+): { updatedItems: TranslationItem[]; filledCount: number } {
+  const memory = loadTranslationMemory();
+  if (memory.length === 0 || items.length === 0) {
+    return { updatedItems: items, filledCount: 0 };
+  }
+
+  const effectiveSource = languages.includes(sourceLang) ? sourceLang : languages[0] || sourceLang;
+  const tmMap = new Map<string, TranslationMemoryEntry>();
+  for (const entry of memory) {
+    if (entry.sourceLang === effectiveSource) {
+      tmMap.set(entry.sourceText.trim().toLowerCase(), entry);
+    }
+  }
+
+  let filledCount = 0;
+  const updatedItems = items.map(item => {
+    const src = (item[effectiveSource] || '').trim().toLowerCase();
+    if (!src) return item;
+    const match = tmMap.get(src);
+    if (!match) return item;
+
+    let nextItem: TranslationItem | null = null;
+    for (const lang of languages) {
+      if (lang === effectiveSource) continue;
+      const currentVal = (item[lang] || '').trim();
+      const tmVal = match.translations[lang];
+      if (!currentVal && tmVal && tmVal.trim()) {
+        if (!nextItem) nextItem = { ...item };
+        nextItem[lang] = tmVal;
+        filledCount++;
+      }
+    }
+    return nextItem || item;
+  });
+
+  return { updatedItems, filledCount };
+}
+
 /** Clear all translation memory across memory, IndexedDB, and localStorage */
 export function clearTranslationMemory(): void {
   inMemoryTM = [];

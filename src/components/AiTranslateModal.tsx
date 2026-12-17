@@ -59,6 +59,11 @@ import {
   estimateBatchTokenCost,
   getLanguageDisplayName,
   isFatalApiError,
+  AiProviderId,
+  getStoredAiProvider,
+  saveAiProvider,
+  getStoredCustomBaseUrl,
+  saveCustomBaseUrl,
 } from '@/lib/openrouter';
 import { GlossaryModal } from './GlossaryModal';
 import { getStoredGlossary } from '@/lib/glossary';
@@ -86,6 +91,8 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
 }) => {
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
+  const [aiProvider, setAiProvider] = useState<AiProviderId>(() => getStoredAiProvider());
+  const [customBaseUrl, setCustomBaseUrl] = useState<string>(() => getStoredCustomBaseUrl());
   const [selectedModel, setSelectedModel] = useState('google/gemini-2.5-flash');
   const [sourceLang, setSourceLang] = useState('en');
   const [targetLang, setTargetLang] = useState('my');
@@ -305,9 +312,36 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
     }
   };
 
+  const requiresApiKey = aiProvider === 'openrouter' || aiProvider === 'gemini';
+
+  const handleProviderChange = (nextProvider: AiProviderId) => {
+    setAiProvider(nextProvider);
+    saveAiProvider(nextProvider);
+    setKeyError('');
+    if (nextProvider === 'gemini') {
+      setSelectedModel('gemini-2.5-flash');
+      setIsCustomModelMode(true);
+    } else if (nextProvider === 'ollama') {
+      setSelectedModel('llama3.2');
+      setIsCustomModelMode(true);
+      if (!customBaseUrl.trim()) {
+        setCustomBaseUrl('http://localhost:11434/v1');
+      }
+    } else if (nextProvider === 'custom') {
+      setIsCustomModelMode(true);
+    } else {
+      setSelectedModel('google/gemini-2.5-flash');
+      setIsCustomModelMode(false);
+    }
+  };
+
   const handleStartTranslation = async () => {
-    if (!apiKey.trim()) {
-      setKeyError('Please provide an OpenRouter API key.');
+    if (requiresApiKey && !apiKey.trim()) {
+      setKeyError(
+        aiProvider === 'gemini'
+          ? 'Please provide a Gemini API key.'
+          : 'Please provide an OpenRouter API key.'
+      );
       return;
     }
 
@@ -322,8 +356,12 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
     isAbortedRef.current = false;
     setProgress({ current: 0, total: totalToProcess });
 
-    // Save key & model
-    setStoredApiKey(apiKey, rememberKey);
+    // Save key, provider & model
+    if (apiKey.trim()) {
+      setStoredApiKey(apiKey, rememberKey);
+    }
+    saveAiProvider(aiProvider);
+    saveCustomBaseUrl(customBaseUrl);
     setStoredModel(selectedModel);
 
     const BATCH_SIZE = 6;
@@ -366,14 +404,17 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
           let translationsMap: Record<string, string> = {};
 
           try {
-            translationsMap = await translateBatchWithOpenRouter({
-              apiKey,
-              model: selectedModel,
-              sourceLang,
-              targetLang: currentTargetLang,
-              items: reqItems,
-              glossary,
-            });
+            translationsMap = await translateBatchWithOpenRouter(
+              {
+                apiKey,
+                model: selectedModel,
+                sourceLang,
+                targetLang: currentTargetLang,
+                items: reqItems,
+                glossary,
+              },
+              { provider: aiProvider, baseUrl: customBaseUrl }
+            );
           } catch (batchErr: any) {
             if (isFatalApiError(batchErr)) {
               throw batchErr;
@@ -383,14 +424,17 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
             for (const singleItem of reqItems) {
               if (isAbortedRef.current) break;
               try {
-                const singleResult = await translateBatchWithOpenRouter({
-                  apiKey,
-                  model: selectedModel,
-                  sourceLang,
-                  targetLang: currentTargetLang,
-                  items: [singleItem],
-                  glossary,
-                });
+                const singleResult = await translateBatchWithOpenRouter(
+                  {
+                    apiKey,
+                    model: selectedModel,
+                    sourceLang,
+                    targetLang: currentTargetLang,
+                    items: [singleItem],
+                    glossary,
+                  },
+                  { provider: aiProvider, baseUrl: customBaseUrl }
+                );
                 Object.assign(translationsMap, singleResult);
               } catch (singleErr: any) {
                 if (isFatalApiError(singleErr)) {
@@ -549,12 +593,65 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
             </div>
           )}
 
-          {/* OpenRouter API Key Input & Security Vault */}
+          {/* AI Provider Selector */}
+          <div className="space-y-1.5">
+            <span className="font-semibold text-foreground block">AI Provider</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'openrouter', label: 'OpenRouter' },
+                  { id: 'gemini', label: 'Gemini API' },
+                  { id: 'ollama', label: 'Ollama (Local)' },
+                  { id: 'custom', label: 'Custom Endpoint' },
+                ] as const
+              ).map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={isTranslating}
+                  onClick={() => handleProviderChange(p.id)}
+                  className={`px-2.5 py-1.5 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                    aiProvider === p.id
+                      ? 'border-primary bg-primary/10 text-primary'
+                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {(aiProvider === 'ollama' || aiProvider === 'custom') && (
+            <div className="space-y-1.5">
+              <label htmlFor="ai-custom-base-url" className="font-semibold text-foreground block">
+                {aiProvider === 'ollama' ? 'Ollama Base URL' : 'OpenAI-Compatible Base URL'}
+              </label>
+              <Input
+                id="ai-custom-base-url"
+                type="url"
+                placeholder={aiProvider === 'ollama' ? 'http://localhost:11434/v1' : 'https://api.example.com/v1'}
+                value={customBaseUrl}
+                onChange={e => {
+                  setCustomBaseUrl(e.target.value);
+                  saveCustomBaseUrl(e.target.value);
+                }}
+                disabled={isTranslating}
+                className="h-8 text-xs font-mono"
+              />
+            </div>
+          )}
+
+          {/* API Key Input & Security Vault */}
           <div className="space-y-2 bg-muted/40 p-3 rounded-lg border border-border">
             <div className="flex items-center justify-between">
               <label htmlFor="openrouter-api-key" className="font-semibold text-foreground flex items-center gap-1.5">
                 <Key className="size-3.5 text-primary" />
-                OpenRouter API Key
+                {aiProvider === 'gemini'
+                  ? 'Gemini API Key'
+                  : aiProvider === 'ollama' || aiProvider === 'custom'
+                    ? 'API Key (Optional)'
+                    : 'OpenRouter API Key'}
               </label>
               <div className="flex items-center gap-2.5">
                 {apiKey.trim() && (
@@ -1099,7 +1196,7 @@ export const AiTranslateModal: React.FC<AiTranslateModalProps> = ({
                 type="button"
                 size="sm"
                 onClick={handleStartTranslation}
-                disabled={totalCellsToTranslate === 0 || !apiKey.trim()}
+                disabled={totalCellsToTranslate === 0 || (requiresApiKey && !apiKey.trim())}
                 className="flex-1 sm:flex-none gap-1.5 font-semibold text-xs h-8 shadow-xs"
               >
                 {activeTargetKey ? (

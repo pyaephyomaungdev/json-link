@@ -4,6 +4,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { GitHubSyncModal } from '../GitHubSyncModal';
 import { TranslationItem } from '@/types';
 import * as githubLib from '@/lib/github';
+import * as projectLib from '@/lib/project';
 
 describe('GitHubSyncModal', () => {
   const mockItems: TranslationItem[] = [
@@ -145,5 +146,138 @@ describe('GitHubSyncModal', () => {
 
     const repoInput = screen.getByPlaceholderText(/owner\/repo/i) as HTMLInputElement;
     expect(repoInput.value).toBe('pyaephyomaungdev/json-link');
+  });
+
+  it('auto-restores per-project GitHub config and lets user switch or remove saved project connections', () => {
+    projectLib.saveGitHubProjectLink('Mobile App', {
+      repo: 'acme/mobile-l10n',
+      branch: 'develop',
+      targetFolder: 'lib/l10n/',
+      targetFormat: 'arb',
+      lastSyncedAt: '2026-12-17T12:00:00.000Z',
+    });
+
+    const onSaveProjectGitHubConfig = vi.fn();
+
+    render(
+      <GitHubSyncModal
+        isOpen={true}
+        onClose={mockOnClose}
+        items={mockItems}
+        languages={mockLanguages}
+        onImportTranslations={mockOnImportTranslations}
+        projectName="Web App"
+        projectGitHubConfig={{
+          repo: 'acme/web-app',
+          branch: 'main',
+          targetFolder: 'src/locales/',
+          targetFormat: 'json-nested',
+        }}
+        onSaveProjectGitHubConfig={onSaveProjectGitHubConfig}
+      />
+    );
+
+    const repoInput = screen.getByPlaceholderText(/owner\/repo/i) as HTMLInputElement;
+    expect(repoInput.value).toBe('acme/web-app');
+
+    // Saved connection appears and can be clicked to switch repo
+    const savedConnBtn = screen.getByRole('button', { name: /acme\/mobile-l10n/i });
+    fireEvent.click(savedConnBtn);
+    expect(repoInput.value).toBe('acme/mobile-l10n');
+
+    // Delete saved connection
+    const removeBtn = screen.getByRole('button', {
+      name: /Remove saved connection for Mobile App/i,
+    });
+    fireEvent.click(removeBtn);
+    expect(projectLib.getSavedGitHubProjectLink('Mobile App')).toBeUndefined();
+  });
+
+  it('shows Pre-PR Changes Preview and filters by Approved keys in Push & Open PR tab', async () => {
+    vi.spyOn(githubLib, 'fetchRepositoryInfo').mockResolvedValueOnce({
+      defaultBranch: 'main',
+      isPrivate: false,
+      description: '',
+    });
+    vi.spyOn(githubLib, 'fetchRepositoryBranches').mockResolvedValueOnce([
+      { name: 'main', commitSha: 'abc123', isDefault: true },
+    ]);
+    vi.spyOn(githubLib, 'discoverLocalesFiles').mockResolvedValueOnce([]);
+
+    const mixedItems = [
+      { key: 'approved.key', en: 'Approved', my: 'အတည်ပြုပြီး', status: 'approved' as const },
+      { key: 'draft.key', en: 'Draft', my: 'မူကြမ်း', status: 'draft' as const },
+    ];
+
+    render(
+      <GitHubSyncModal
+        isOpen={true}
+        onClose={mockOnClose}
+        items={mixedItems}
+        languages={mockLanguages}
+        onImportTranslations={mockOnImportTranslations}
+      />
+    );
+
+    const patInput = screen.getByPlaceholderText(/ghp_/i);
+    fireEvent.change(patInput, { target: { value: 'ghp_test123456' } });
+
+    const repoInput = screen.getByPlaceholderText(/owner\/repo/i);
+    fireEvent.change(repoInput, { target: { value: 'acme/web' } });
+
+    const connectBtn = screen.getByRole('button', { name: /Connect & Scan Locales/i });
+    fireEvent.click(connectBtn);
+
+    const pushTab = await screen.findByRole('button', { name: /3\. Push & Open PR/i });
+    await waitFor(() => {
+      expect((pushTab as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(pushTab);
+
+    expect(await screen.findByText('Pre-PR Changes Preview')).not.toBeNull();
+    expect(screen.getByText(/2 exporting/i)).not.toBeNull();
+
+    const approvedCheckbox = screen.getByRole('checkbox');
+    fireEvent.click(approvedCheckbox);
+
+    expect(screen.getByText(/1 exporting/i)).not.toBeNull();
+  });
+
+  it('warns when remote branch has newer commits after initial connect/pull', async () => {
+    vi.spyOn(githubLib, 'fetchRepositoryInfo').mockResolvedValueOnce({
+      defaultBranch: 'main',
+      isPrivate: false,
+      description: '',
+    });
+    const branchesSpy = vi
+      .spyOn(githubLib, 'fetchRepositoryBranches')
+      .mockResolvedValueOnce([{ name: 'main', commitSha: '1111111abcdef', isDefault: true }])
+      .mockResolvedValueOnce([{ name: 'main', commitSha: '2222222fedcba', isDefault: true }]);
+    vi.spyOn(githubLib, 'discoverLocalesFiles').mockResolvedValueOnce([]);
+
+    render(
+      <GitHubSyncModal
+        isOpen={true}
+        onClose={mockOnClose}
+        items={mockItems}
+        languages={mockLanguages}
+        onImportTranslations={mockOnImportTranslations}
+      />
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/ghp_/i), { target: { value: 'ghp_test123456' } });
+    fireEvent.change(screen.getByPlaceholderText(/owner\/repo/i), { target: { value: 'acme/web' } });
+    fireEvent.click(screen.getByRole('button', { name: /Connect & Scan Locales/i }));
+
+    const pushTab = await screen.findByRole('button', { name: /3\. Push & Open PR/i });
+    await waitFor(() => {
+      expect((pushTab as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(pushTab);
+
+    await waitFor(() => {
+      expect(branchesSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/has newer commits since you pulled/i)).not.toBeNull();
+    });
   });
 });

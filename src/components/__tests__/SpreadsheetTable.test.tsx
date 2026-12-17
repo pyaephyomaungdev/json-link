@@ -452,4 +452,11 @@ describe('SpreadsheetTable', () => {
 
     expect(screen.queryByText('Extra {extra}')).toBeNull();
   });
+
+  it('uses table-fixed layout so virtualized scroll never causes column widths to jump', () => {
+    const { container } = render(<SpreadsheetTable {...defaultProps} />);
+    const table = container.querySelector('table');
+    expect(table).not.toBeNull();
+    expect(table!.className).toContain('table-fixed');
+  });
 });

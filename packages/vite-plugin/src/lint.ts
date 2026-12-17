@@ -3,7 +3,13 @@ import path from 'node:path';
 import { readLocalesFromDisk } from './fsUtils.js';
 
 export interface LintIssue {
-  type: 'missing_key' | 'empty_translation' | 'placeholder_mismatch' | 'zawgyi_encoding';
+  type:
+    | 'missing_key'
+    | 'empty_translation'
+    | 'placeholder_mismatch'
+    | 'zawgyi_encoding'
+    | 'unused_key'
+    | 'missing_in_locales';
   severity: 'error' | 'warning';
   key: string;
   language: string;
@@ -14,6 +20,7 @@ export interface LintIssue {
 
 export interface LintOptions {
   ignoreExtraVariables?: boolean;
+  scanDir?: string;
 }
 
 export interface LintResult {
@@ -130,6 +137,59 @@ export function resolveLocalesDirectory(targetDir: string, explicitDir?: string)
   }
 
   return null;
+}
+
+const SCAN_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.dart']);
+const SCAN_SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'build', '.next', 'coverage']);
+
+/**
+ * Recursively scans source files for static translation key calls such as
+ * t('key'), i18n.t("key"), $t('key'), or translate('key').
+ */
+export function scanSourceForTranslationKeys(srcDir: string): Set<string> {
+  const keys = new Set<string>();
+  if (!srcDir || !fs.existsSync(srcDir)) {
+    return keys;
+  }
+
+  const keyCallRegex = /(?:^|[^a-zA-Z0-9_$])(?:i18n\.t|\$t|translate|t)\(\s*(['"])([a-zA-Z0-9_.-]+)\1\s*[,)]/g;
+
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!SCAN_SKIP_DIRS.has(entry.name)) {
+          walk(path.join(dir, entry.name));
+        }
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!SCAN_EXTENSIONS.has(ext)) continue;
+
+      try {
+        const content = fs.readFileSync(path.join(dir, entry.name), 'utf-8');
+        let match: RegExpExecArray | null;
+        keyCallRegex.lastIndex = 0;
+        while ((match = keyCallRegex.exec(content)) !== null) {
+          if (match[2]) {
+            keys.add(match[2]);
+          }
+        }
+      } catch {
+        // Ignore unreadable files
+      }
+    }
+  };
+
+  walk(srcDir);
+  return keys;
 }
 
 /**
@@ -263,6 +323,41 @@ export function runLint(
           message: `Legacy Zawgyi font encoding detected instead of Unicode`,
           targetValue: val,
         });
+      }
+    }
+  }
+
+  // 5. Unused / Missing key scan against source directory
+  if (options?.scanDir) {
+    const resolvedScanDir = path.isAbsolute(options.scanDir)
+      ? options.scanDir
+      : path.resolve(targetDir, options.scanDir);
+    if (fs.existsSync(resolvedScanDir)) {
+      const usedKeys = scanSourceForTranslationKeys(resolvedScanDir);
+      const localeKeySet = new Set(records.map(r => r.key));
+
+      for (const usedKey of usedKeys) {
+        if (!localeKeySet.has(usedKey)) {
+          issues.push({
+            type: 'missing_in_locales',
+            severity: 'error',
+            key: usedKey,
+            language: '*',
+            message: `Key "${usedKey}" is referenced in source code but missing from locale files`,
+          });
+        }
+      }
+
+      for (const localeKey of localeKeySet) {
+        if (!usedKeys.has(localeKey)) {
+          issues.push({
+            type: 'unused_key',
+            severity: 'warning',
+            key: localeKey,
+            language: '*',
+            message: `Key "${localeKey}" is defined in locale files but never referenced in ${options.scanDir}`,
+          });
+        }
       }
     }
   }

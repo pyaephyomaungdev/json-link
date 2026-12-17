@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
-import { TranslationItem, RowStatus } from '@/types';
+import { TranslationItem, RowStatus, GitHubProjectConfig } from '@/types';
 import { getInitialTranslations } from '@/data/sampleData';
 import { Toolbar } from '@/components/Toolbar';
 import { SpreadsheetTable } from '@/components/SpreadsheetTable';
@@ -198,6 +198,9 @@ export function App() {
   const [projectName, setProjectName] = useState<string>(
     initialDraft && initialDraft.name ? initialDraft.name : 'translations'
   );
+  const [githubSyncConfig, setGithubSyncConfig] = useState<GitHubProjectConfig | undefined>(
+    initialDraft?.githubSync
+  );
   const [isEditingProjectName, setIsEditingProjectName] = useState<boolean>(false);
   const projectNameInputRef = useRef<HTMLInputElement>(null);
   const folderSnapshotRef = useRef<string>('');
@@ -226,6 +229,7 @@ export function App() {
         if (draft.name) {
           setProjectName(draft.name);
         }
+        setGithubSyncConfig(draft.githubSync);
       })
       .catch(() => {});
     return () => {
@@ -315,6 +319,7 @@ export function App() {
         if (draft.name) {
           setProjectName(draft.name);
         }
+        setGithubSyncConfig(draft.githubSync);
         setIsDevDiskDirty(true);
       } else {
         if (diskLanguages.length > 0) {
@@ -407,7 +412,7 @@ export function App() {
     }
 
     const flushDraft = () => {
-      saveLocalDraft(projectName, items, languages);
+      saveLocalDraft(projectName, items, languages, githubSyncConfig);
     };
 
     const draftTimer = setTimeout(flushDraft, 500);
@@ -419,6 +424,7 @@ export function App() {
         updatedAt: new Date().toISOString(),
         languages,
         items,
+        ...(githubSyncConfig ? { githubSync: githubSyncConfig } : {}),
       }).catch(() => {});
     }, 3000);
 
@@ -442,7 +448,7 @@ export function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [items, languages, projectName]);
+  }, [items, languages, projectName, githubSyncConfig]);
 
   // Warn before accidental page reload or tab close when translation data exists
   useEffect(() => {
@@ -1144,6 +1150,7 @@ export function App() {
     setItemsWithoutHistory([]);
     setLanguages(['en', 'my']);
     setProjectName('translations');
+    setGithubSyncConfig(undefined);
     setSearchQuery('');
     setSelectedNamespace('all');
     setActiveFilter('all');
@@ -1304,6 +1311,7 @@ export function App() {
                 incomingItems = project.items;
                 incomingLanguages = project.languages || ['en', 'my'];
                 if (project.name) setProjectName(project.name);
+                setGithubSyncConfig(project.githubSync);
                 continue;
               } else {
                 for (const l of (project.languages || [])) {
@@ -1343,6 +1351,7 @@ export function App() {
                   incomingItems = project.items;
                   incomingLanguages = project.languages || ['en', 'my'];
                   if (project.name) setProjectName(project.name);
+                  setGithubSyncConfig(project.githubSync);
                   continue;
                 } else {
                   for (const l of (project.languages || [])) {
@@ -1661,6 +1670,32 @@ export function App() {
     );
   };
 
+  const handleUpdateMaxLength = (key: string, maxLength?: number) => {
+    setItems(
+      items.map(item => {
+        if (item.key !== key) return item;
+        if (typeof maxLength === 'number' && maxLength > 0) {
+          return { ...item, maxLength };
+        }
+        const { maxLength: _removed, ...rest } = item;
+        return rest as TranslationItem;
+      })
+    );
+  };
+
+  const handleUpdateContextUrl = (key: string, contextUrl?: string) => {
+    setItems(
+      items.map(item => {
+        if (item.key !== key) return item;
+        if (contextUrl) {
+          return { ...item, contextUrl };
+        }
+        const { contextUrl: _removed, ...rest } = item;
+        return rest as TranslationItem;
+      })
+    );
+  };
+
   const handleDeleteRow = (key: string) => {
     setItems(items.filter(item => item.key !== key));
   };
@@ -1746,13 +1781,25 @@ export function App() {
     );
   };
 
-  const handleAddKey = (newKey: string, values: Record<string, string>, description?: string) => {
+  const handleAddKey = (
+    newKey: string,
+    values: Record<string, string>,
+    description?: string,
+    maxLength?: number,
+    contextUrl?: string
+  ) => {
     const newItem: TranslationItem = { key: newKey };
     for (const lang of languages) {
       newItem[lang] = values[lang] || '';
     }
     if (description?.trim()) {
       newItem.description = description.trim();
+    }
+    if (typeof maxLength === 'number' && maxLength > 0) {
+      newItem.maxLength = maxLength;
+    }
+    if (contextUrl?.trim()) {
+      newItem.contextUrl = contextUrl.trim();
     }
     setItems([newItem, ...items]);
   };
@@ -1818,6 +1865,7 @@ export function App() {
     setItemsWithoutHistory([]);
     setLanguages(['en', 'my']);
     setProjectName('translations');
+    setGithubSyncConfig(undefined);
     setSearchQuery('');
     setSelectedNamespace('all');
     setActiveFilter('all');
@@ -1840,6 +1888,7 @@ export function App() {
     }
     setLanguages(sample.languages);
     setProjectName('sample-app');
+    setGithubSyncConfig(undefined);
     setSearchQuery('');
     setSelectedNamespace('all');
     setActiveFilter('all');
@@ -2267,6 +2316,20 @@ export function App() {
                   <Pencil className="size-3 text-muted-foreground opacity-40 group-hover:opacity-100 transition-opacity shrink-0" />
                 </button>
               )}
+              {githubSyncConfig?.repo && (
+                <button
+                  type="button"
+                  onClick={() => setIsGitHubSyncOpen(true)}
+                  className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-muted/70 hover:bg-muted border border-border text-[11px] font-mono text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0 max-w-[220px]"
+                  title={`Linked GitHub repo: ${githubSyncConfig.repo}${githubSyncConfig.branch ? ` (${githubSyncConfig.branch})` : ''} — Click to open GitHub Sync`}
+                >
+                  <GithubIcon className="size-3 shrink-0" />
+                  <span className="truncate">{githubSyncConfig.repo}</span>
+                  {githubSyncConfig.branch && (
+                    <span className="text-primary/80 shrink-0">• {githubSyncConfig.branch}</span>
+                  )}
+                </button>
+              )}
             </div>
           ) : (
             <span className="text-xs text-muted-foreground hidden lg:inline">
@@ -2538,6 +2601,8 @@ export function App() {
             languages={languages}
             onUpdateCell={handleUpdateCell}
             onUpdateKey={handleUpdateKey}
+            onUpdateMaxLength={handleUpdateMaxLength}
+            onUpdateContextUrl={handleUpdateContextUrl}
             onDeleteRow={handleDeleteRow}
             onDuplicateRow={handleDuplicateRow}
             onDeleteLanguage={handleDeleteLanguage}
@@ -2640,6 +2705,7 @@ export function App() {
             languages={languages}
             onConfirmExit={handleConfirmExit}
             defaultProjectName={projectName}
+            githubSyncConfig={githubSyncConfig}
           />
         )}
 
@@ -2650,6 +2716,7 @@ export function App() {
             items={items}
             languages={languages}
             defaultProjectName={projectName}
+            githubSyncConfig={githubSyncConfig}
           />
         )}
 
@@ -2660,6 +2727,7 @@ export function App() {
             items={items}
             languages={languages}
             projectName={projectName}
+            githubSyncConfig={githubSyncConfig}
           />
         )}
 
@@ -2830,6 +2898,9 @@ export function App() {
             items={items}
             languages={languages}
             onImportTranslations={handleImportComplete}
+            projectName={projectName}
+            projectGitHubConfig={githubSyncConfig}
+            onSaveProjectGitHubConfig={setGithubSyncConfig}
           />
         )}
 
@@ -2840,6 +2911,7 @@ export function App() {
             onClose={() => setIsTranslationMemoryOpen(false)}
             items={items}
             languages={languages}
+            onApplyAutoFill={handleBatchUpdate}
           />
         )}
 
@@ -2892,6 +2964,7 @@ export function App() {
               setItemsWithoutHistory(proj.items || []);
               setLanguages(proj.languages && proj.languages.length > 0 ? proj.languages : ['en']);
               setProjectName(proj.name || 'translations');
+              setGithubSyncConfig(proj.githubSync);
             }}
           />
         )}

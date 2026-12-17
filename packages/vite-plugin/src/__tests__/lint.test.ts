@@ -6,6 +6,7 @@ import {
   extractPlaceholders,
   isZawgyiDetected,
   runLint,
+  scanSourceForTranslationKeys,
 } from '../lint.js';
 
 describe('Localization Linter (jsonlink lint)', () => {
@@ -179,6 +180,30 @@ describe('Localization Linter (jsonlink lint)', () => {
       expect(result.warningCount).toBe(1);
       expect(result.issues.find(i => i.key === 'items.plural')?.message).toContain('#');
       expect(result.issues.find(i => i.key === 'items.greeting')?.message).toContain('%s');
+    });
+
+    it('scans source files for unused_key and missing_in_locales when scanDir is provided', () => {
+      fs.writeFileSync(
+        path.join(localesDir, 'en.json'),
+        JSON.stringify({ 'app.title': 'Home', 'legacy.unused': 'Old text' })
+      );
+      fs.writeFileSync(
+        path.join(localesDir, 'my.json'),
+        JSON.stringify({ 'app.title': 'ပင်မ', 'legacy.unused': 'အဟောင်း' })
+      );
+      fs.writeFileSync(
+        path.join(tempDir, 'src', 'App.tsx'),
+        `export function App() { return t('app.title') + i18n.t("missing.cta"); }`
+      );
+
+      const scanned = scanSourceForTranslationKeys(path.join(tempDir, 'src'));
+      expect(scanned.has('app.title')).toBe(true);
+      expect(scanned.has('missing.cta')).toBe(true);
+
+      const result = runLint(tempDir, undefined, { scanDir: 'src' });
+      expect(result.success).toBe(false);
+      expect(result.issues.some(i => i.type === 'missing_in_locales' && i.key === 'missing.cta')).toBe(true);
+      expect(result.issues.some(i => i.type === 'unused_key' && i.key === 'legacy.unused')).toBe(true);
     });
   });
 });

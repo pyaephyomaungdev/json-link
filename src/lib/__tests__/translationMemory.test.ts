@@ -8,6 +8,7 @@ import {
   findExactMemoryMatch,
   findFuzzyMemoryMatches,
   clearTranslationMemory,
+  autoFillMissingFromMemory,
 } from '../translationMemory';
 import { TranslationItem } from '@/types';
 
@@ -77,6 +78,23 @@ describe('translationMemory.ts', () => {
     expect(findExactMemoryMatch('Hello', 'en', 'my')).toBe('မင်္ဂလာပါ');
     expect(findExactMemoryMatch('Hello', 'en', 'ja')).toBe('こんにちは');
     expect(findExactMemoryMatch('Bye', 'en', 'my')).toBe('တာ့တာ');
+  });
+
+  it('auto-fills missing target translations from TM without overwriting existing values', () => {
+    upsertMemoryEntries([
+      { sourceText: 'Save', sourceLang: 'en', targetLang: 'my', targetText: 'သိမ်းမည်' },
+      { sourceText: 'Cancel', sourceLang: 'en', targetLang: 'my', targetText: 'ပယ်ဖျက်မည်' },
+    ]);
+
+    const items: TranslationItem[] = [
+      { key: 'btn.save', en: 'Save', my: '' },
+      { key: 'btn.cancel', en: 'Cancel', my: 'မလုပ်တော့ပါ' }, // already translated
+    ];
+
+    const { updatedItems, filledCount } = autoFillMissingFromMemory(items, ['en', 'my'], 'en');
+    expect(filledCount).toBe(1);
+    expect(updatedItems[0].my).toBe('သိမ်းမည်');
+    expect(updatedItems[1].my).toBe('မလုပ်တော့ပါ');
   });
 });
 

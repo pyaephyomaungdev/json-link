@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -31,10 +31,19 @@ import {
   Lock,
   Globe,
   LogOut,
+  Trash2,
+  Bookmark,
 } from 'lucide-react';
 import { GithubIcon } from './GithubIcon';
 import { encryptSecret, decryptSecret } from '@/lib/crypto';
-import { TranslationItem } from '@/types';
+import {
+  SavedGitHubProjectLink,
+  listSavedGitHubProjectLinks,
+  getSavedGitHubProjectLink,
+  saveGitHubProjectLink,
+  deleteGitHubProjectLink,
+} from '@/lib/project';
+import { GitHubProjectConfig, GitHubSyncFormat, TranslationItem } from '@/types';
 import {
   validateRepoString,
   fetchRepositoryInfo,
@@ -83,6 +92,9 @@ interface GitHubSyncModalProps {
   items: TranslationItem[];
   languages: string[];
   onImportTranslations: (items: TranslationItem[], languages: string[]) => void;
+  projectName?: string;
+  projectGitHubConfig?: GitHubProjectConfig;
+  onSaveProjectGitHubConfig?: (config: GitHubProjectConfig | undefined) => void;
 }
 
 export function GitHubSyncModal({
@@ -91,6 +103,9 @@ export function GitHubSyncModal({
   items,
   languages,
   onImportTranslations,
+  projectName,
+  projectGitHubConfig,
+  onSaveProjectGitHubConfig,
 }: GitHubSyncModalProps) {
   const [activeTab, setActiveTab] = useState<'connect' | 'pull' | 'pr'>('connect');
 
@@ -112,12 +127,18 @@ export function GitHubSyncModal({
   const [userRepos, setUserRepos] = useState<GitHubUserRepo[]>([]);
   const [isLoadingRepos, setIsLoadingRepos] = useState<boolean>(false);
   const [repoInput, setRepoInput] = useState<string>(() => {
+    if (projectGitHubConfig?.repo) return projectGitHubConfig.repo;
+    if (projectName) {
+      const saved = getSavedGitHubProjectLink(projectName);
+      if (saved?.repo) return saved.repo;
+    }
     try {
       return (typeof localStorage !== 'undefined' ? localStorage.getItem('jsonlink_github_repo') : '') || '';
     } catch {
       return '';
     }
   });
+  const [savedLinks, setSavedLinks] = useState<SavedGitHubProjectLink[]>(() => listSavedGitHubProjectLinks());
   const [repoDetails, setRepoDetails] = useState<{ defaultBranch: string; isPrivate: boolean } | null>(null);
 
   const loadAccountContext = async (activeToken: string, initialUser?: GitHubUserProfile) => {
@@ -209,7 +230,7 @@ export function GitHubSyncModal({
 
   // Push / PR state
   const [targetFolder, setTargetFolder] = useState<string>('locales/');
-  const [targetFormat, setTargetFormat] = useState<'json-nested' | 'json-flat' | 'arb' | 'yaml' | 'xml' | 'strings' | 'xliff' | 'po'>('json-nested');
+  const [targetFormat, setTargetFormat] = useState<GitHubSyncFormat>('json-nested');
   const [newBranchName, setNewBranchName] = useState<string>('');
   const [prTitle, setPrTitle] = useState<string>('i18n: update translations via JSON Link');
   const [prBody, setPrBody] = useState<string>('');
@@ -219,10 +240,55 @@ export function GitHubSyncModal({
   const [prResult, setPrResult] = useState<GitHubPrResult | null>(null);
   const [copiedPrUrl, setCopiedPrUrl] = useState<boolean>(false);
   const [pulledPathByLang, setPulledPathByLang] = useState<Record<string, string>>({});
+  const [pulledBaseline, setPulledBaseline] = useState<Record<string, Record<string, string>> | null>(null);
+  const [pulledCommitSha, setPulledCommitSha] = useState<string | null>(null);
+  const [remoteHeadSha, setRemoteHeadSha] = useState<string | null>(null);
+  const [isCheckingRemote, setIsCheckingRemote] = useState<boolean>(false);
+  const [onlyApproved, setOnlyApproved] = useState<boolean>(false);
+  const [showDiffPreview, setShowDiffPreview] = useState<boolean>(true);
 
   // Status & error messages
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const persistProjectLink = (
+    repoSlug: string,
+    branchName?: string,
+    folder?: string,
+    format?: GitHubSyncFormat
+  ) => {
+    const saved = saveGitHubProjectLink(projectName || 'translations', {
+      repo: repoSlug,
+      branch: branchName || undefined,
+      targetFolder: folder || undefined,
+      targetFormat: format,
+      lastSyncedAt: new Date().toISOString(),
+    });
+    setSavedLinks(listSavedGitHubProjectLinks());
+    if (saved) {
+      onSaveProjectGitHubConfig?.(saved);
+    }
+  };
+
+  // Restore per-project GitHub repo/branch/folder/format when modal opens or project changes
+  useEffect(() => {
+    if (!isOpen) return;
+    setSavedLinks(listSavedGitHubProjectLinks());
+    const activeConfig =
+      projectGitHubConfig || (projectName ? getSavedGitHubProjectLink(projectName) : undefined);
+
+    if (activeConfig?.repo) {
+      setRepoInput(activeConfig.repo);
+      setSelectedBranch(activeConfig.branch || '');
+      if (activeConfig.targetFolder) setTargetFolder(activeConfig.targetFolder);
+      if (activeConfig.targetFormat) setTargetFormat(activeConfig.targetFormat);
+    } else {
+      try {
+        const fallback = (typeof localStorage !== 'undefined' ? localStorage.getItem('jsonlink_github_repo') : '') || '';
+        setRepoInput(fallback);
+      } catch {}
+    }
+  }, [isOpen, projectName, projectGitHubConfig]);
 
   // Initial branch generation and informative PR body
   useEffect(() => {
@@ -339,6 +405,9 @@ export function GitHubSyncModal({
       setBranches(branchList);
       const activeBranch = selectedBranch || info.defaultBranch;
       setSelectedBranch(activeBranch);
+      const branchSha = branchList.find(b => b.name === activeBranch)?.commitSha || null;
+      setPulledCommitSha(branchSha);
+      setRemoteHeadSha(branchSha);
 
       // Auto-scan locales files in default branch
       const files = await discoverLocalesFiles(token, repoRef.owner, repoRef.repo, activeBranch);
@@ -346,14 +415,17 @@ export function GitHubSyncModal({
       setSelectedFilePaths(new Set(files.map(f => f.path)));
 
       // Auto-detect target folder if files found
+      let nextFolder = targetFolder;
       if (files.length > 0) {
         const firstPath = files[0].path;
         const lastSlash = firstPath.lastIndexOf('/');
         if (lastSlash !== -1) {
-          setTargetFolder(firstPath.slice(0, lastSlash + 1));
+          nextFolder = firstPath.slice(0, lastSlash + 1);
+          setTargetFolder(nextFolder);
         }
       }
 
+      persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, activeBranch, nextFolder, targetFormat);
       setStatusMessage(`Connected to ${repoRef.owner}/${repoRef.repo}! Found ${files.length} localization files.`);
       setActiveTab('pull');
     } catch (err: any) {
@@ -375,6 +447,10 @@ export function GitHubSyncModal({
       const files = await discoverLocalesFiles(token, repoRef.owner, repoRef.repo, newBranch);
       setDiscoveredFiles(files);
       setSelectedFilePaths(new Set(files.map(f => f.path)));
+      const branchSha = branches.find(b => b.name === newBranch)?.commitSha || null;
+      setPulledCommitSha(branchSha);
+      setRemoteHeadSha(branchSha);
+      persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, newBranch, targetFolder, targetFormat);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to scan branch.');
     } finally {
@@ -477,6 +553,23 @@ export function GitHubSyncModal({
       }
 
       setPulledPathByLang(pathByLang);
+      const baseline: Record<string, Record<string, string>> = {};
+      for (const item of accumulatedItems) {
+        const entry: Record<string, string> = {};
+        for (const lang of accumulatedLanguages) {
+          const val = item[lang];
+          if (typeof val === 'string') {
+            entry[lang] = val;
+          }
+        }
+        baseline[item.key] = entry;
+      }
+      setPulledBaseline(baseline);
+      const branchSha = branches.find(b => b.name === selectedBranch)?.commitSha || null;
+      if (branchSha) {
+        setPulledCommitSha(branchSha);
+        setRemoteHeadSha(branchSha);
+      }
       const firstPulled = filesToFetch[0];
       if (firstPulled) {
         const slash = firstPulled.path.lastIndexOf('/');
@@ -502,6 +595,148 @@ export function GitHubSyncModal({
       setIsPulling(false);
     }
   };
+
+  const hasRemoteConflict = Boolean(
+    pulledCommitSha && remoteHeadSha && pulledCommitSha !== remoteHeadSha
+  );
+
+  const handleCheckRemoteUpdates = async () => {
+    const repoRef = validateRepoString(repoInput);
+    if (!repoRef || !token || !selectedBranch) return;
+    setIsCheckingRemote(true);
+    try {
+      const latestBranches = await fetchRepositoryBranches(token, repoRef.owner, repoRef.repo);
+      setBranches(latestBranches);
+      const latestSha = latestBranches.find(b => b.name === selectedBranch)?.commitSha || null;
+      setRemoteHeadSha(latestSha);
+    } catch {
+      // Non-fatal check
+    } finally {
+      setIsCheckingRemote(false);
+    }
+  };
+
+  const handleSwitchToPrTab = () => {
+    if (!repoDetails) return;
+    setActiveTab('pr');
+    if (pulledCommitSha) {
+      handleCheckRemoteUpdates();
+    }
+  };
+
+  const handleRePullAndMerge = async () => {
+    const repoRef = validateRepoString(repoInput);
+    if (!repoRef || !token || !selectedBranch) return;
+    setIsPulling(true);
+    setErrorMessage(null);
+    try {
+      const files =
+        discoveredFiles.length > 0
+          ? discoveredFiles.filter(f => selectedFilePaths.has(f.path))
+          : await discoverLocalesFiles(token, repoRef.owner, repoRef.repo, selectedBranch);
+      if (files.length === 0) {
+        setActiveTab('pull');
+        return;
+      }
+
+      let accumulatedItems: TranslationItem[] = [];
+      let accumulatedLanguages: string[] = [];
+      const pathByLang: Record<string, string> = {};
+
+      for (const file of files) {
+        if (!isAllowedLocalesPath(file.path)) continue;
+        const rawContent = await fetchLocalesFileContent(
+          token,
+          repoRef.owner,
+          repoRef.repo,
+          file.path,
+          selectedBranch
+        );
+        let langData: { [langCode: string]: Record<string, string> } = {};
+        const ext = file.extension.toLowerCase();
+        if (ext === '.json') langData = parseJsonFile(rawContent, file.path);
+        else if (ext === '.arb') {
+          const arb = parseArbFile(rawContent, file.path);
+          langData = translationItemsToLangMap(arb.items, arb.languages);
+        } else if (ext === '.yaml' || ext === '.yml') langData = parseYamlFile(rawContent, file.path);
+        else if (ext === '.xml') langData = applyLanguageHint(parseAndroidXml(rawContent, file.path), file.suggestedLanguage);
+        else if (ext === '.strings') langData = applyLanguageHint(parseIosStrings(rawContent, file.path), file.suggestedLanguage);
+        else if (ext === '.xlf' || ext === '.xliff') langData = applyLanguageHint(parseXliffFile(rawContent, file.path), file.suggestedLanguage);
+        else if (ext === '.po' || ext === '.pot') langData = applyLanguageHint(parsePoFile(rawContent, file.path), file.suggestedLanguage);
+        else langData = parseJsonFile(rawContent, file.path);
+
+        if (Object.keys(langData).length > 0) {
+          for (const lang of Object.keys(langData)) pathByLang[lang] = file.path;
+          const merged = mergeTranslations(accumulatedItems, accumulatedLanguages, langData);
+          accumulatedItems = merged.items;
+          accumulatedLanguages = merged.languages;
+        }
+      }
+
+      if (accumulatedItems.length > 0) {
+        setPulledPathByLang(pathByLang);
+        const baseline: Record<string, Record<string, string>> = {};
+        for (const item of accumulatedItems) {
+          const entry: Record<string, string> = {};
+          for (const lang of accumulatedLanguages) {
+            const val = item[lang];
+            if (typeof val === 'string') entry[lang] = val;
+          }
+          baseline[item.key] = entry;
+        }
+        setPulledBaseline(baseline);
+        if (remoteHeadSha) {
+          setPulledCommitSha(remoteHeadSha);
+        }
+        onImportTranslations(accumulatedItems, accumulatedLanguages);
+        onClose();
+      }
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to pull latest remote translations.');
+    } finally {
+      setIsPulling(false);
+    }
+  };
+
+  const exportItems = useMemo(
+    () => (onlyApproved ? items.filter(it => it.status === 'approved') : items),
+    [items, onlyApproved]
+  );
+
+  const approvedCount = useMemo(
+    () => items.filter(it => it.status === 'approved').length,
+    [items]
+  );
+
+  const prDiffSummary = useMemo(() => {
+    if (!pulledBaseline) {
+      return {
+        hasBaseline: false,
+        added: exportItems.map(it => it.key),
+        modified: [] as string[],
+        removed: [] as string[],
+      };
+    }
+    const added: string[] = [];
+    const modified: string[] = [];
+    const currentKeySet = new Set<string>();
+
+    for (const item of exportItems) {
+      currentKeySet.add(item.key);
+      const prev = pulledBaseline[item.key];
+      if (!prev) {
+        added.push(item.key);
+      } else {
+        const changed = languages.some(lang => (item[lang] || '') !== (prev[lang] || ''));
+        if (changed) {
+          modified.push(item.key);
+        }
+      }
+    }
+
+    const removed = Object.keys(pulledBaseline).filter(k => !currentKeySet.has(k));
+    return { hasBaseline: true, added, modified, removed };
+  }, [pulledBaseline, exportItems, languages]);
 
   // Generate serialized file payloads for Push / PR
   const prepareFilesForCommit = (): Array<{ path: string; content: string }> => {
@@ -530,32 +765,32 @@ export function GitHubSyncModal({
 
       if (format === 'json-nested') {
         fileName = `${lang}.json`;
-        const data = generateLanguageJsonData(items, lang, true);
+        const data = generateLanguageJsonData(exportItems, lang, true);
         content = JSON.stringify(data, null, 2);
       } else if (format === 'json-flat') {
         fileName = `${lang}.json`;
-        const data = generateLanguageJsonData(items, lang, false);
+        const data = generateLanguageJsonData(exportItems, lang, false);
         content = JSON.stringify(data, null, 2);
       } else if (format === 'arb') {
         fileName = `app_${lang}.arb`;
-        const data = generateArbData(items, lang);
+        const data = generateArbData(exportItems, lang);
         content = JSON.stringify(data, null, 2);
       } else if (format === 'yaml') {
         fileName = `${lang}.yaml`;
-        const data = generateLanguageJsonData(items, lang, true);
+        const data = generateLanguageJsonData(exportItems, lang, true);
         content = objectToYaml(data);
       } else if (format === 'xml') {
         fileName = `strings_${lang}.xml`;
-        content = generateAndroidXml(items, lang);
+        content = generateAndroidXml(exportItems, lang);
       } else if (format === 'strings') {
         fileName = `${lang}.strings`;
-        content = generateIosStrings(items, lang);
+        content = generateIosStrings(exportItems, lang);
       } else if (format === 'xliff') {
         fileName = `messages_${lang}.xlf`;
-        content = generateXliff(items, lang, sourceLang);
+        content = generateXliff(exportItems, lang, sourceLang);
       } else if (format === 'po') {
         fileName = `${lang}.po`;
-        content = generatePo(items, lang, sourceLang);
+        content = generatePo(exportItems, lang, sourceLang);
       }
 
       const filePath = existingPath || `${cleanFolder}${fileName}`;
@@ -579,8 +814,12 @@ export function GitHubSyncModal({
       return;
     }
 
-    if (items.length === 0 || languages.length === 0) {
-      setErrorMessage('Spreadsheet is empty. Nothing to commit.');
+    if (exportItems.length === 0 || languages.length === 0) {
+      setErrorMessage(
+        onlyApproved
+          ? 'No approved translation keys available to commit.'
+          : 'Spreadsheet is empty. Nothing to commit.'
+      );
       return;
     }
 
@@ -610,6 +849,7 @@ export function GitHubSyncModal({
         }
 
         setPrResult(result);
+        persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, selectedBranch, targetFolder, targetFormat);
         setStatusMessage(`Pull Request #${result.pullRequestNumber} opened successfully!`);
       } else {
         const result = await commitLocalesDirectly({
@@ -625,6 +865,7 @@ export function GitHubSyncModal({
           throw new Error(result.error || 'Failed to commit directly.');
         }
 
+        persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, selectedBranch, targetFolder, targetFormat);
         setStatusMessage(`Committed ${filesToCommit.length} localization files directly to "${selectedBranch}"!`);
       }
     } catch (err: any) {
@@ -714,7 +955,7 @@ export function GitHubSyncModal({
             </button>
             <button
               type="button"
-              onClick={() => repoDetails && setActiveTab('pr')}
+              onClick={handleSwitchToPrTab}
               disabled={!repoDetails}
               className={`flex items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer text-center min-w-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                 activeTab === 'pr'
@@ -894,6 +1135,79 @@ export function GitHubSyncModal({
                   </div>
                 </div>
               </div>
+
+              {savedLinks.length > 0 && (
+                <div className="border border-border rounded-lg bg-muted/20 overflow-hidden">
+                  <div className="px-2.5 py-1.5 bg-muted/40 border-b border-border flex items-center justify-between text-[10px] font-semibold text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Bookmark className="size-3 text-primary" />
+                      Saved Project Connections ({savedLinks.length})
+                    </span>
+                    <span>Click to apply</span>
+                  </div>
+                  <div className="max-h-32 overflow-y-auto divide-y divide-border/50">
+                    {savedLinks.map(link => {
+                      const isCurrentProject =
+                        Boolean(projectName) &&
+                        link.projectName.toLowerCase() === projectName!.trim().toLowerCase();
+                      const isApplied =
+                        repoInput.trim().toLowerCase() === link.config.repo.toLowerCase();
+                      return (
+                        <div
+                          key={link.projectName}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs transition-colors ${
+                            isApplied ? 'bg-primary/10' : 'hover:bg-muted/50'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRepoInput(link.config.repo);
+                              if (link.config.branch) setSelectedBranch(link.config.branch);
+                              if (link.config.targetFolder) setTargetFolder(link.config.targetFolder);
+                              if (link.config.targetFormat) setTargetFormat(link.config.targetFormat);
+                              setStatusMessage(`Applied saved connection for "${link.projectName}" (${link.config.repo}).`);
+                            }}
+                            className="flex-1 min-w-0 text-left flex flex-col gap-0.5 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-semibold text-foreground truncate">
+                                {link.projectName}
+                              </span>
+                              {isCurrentProject && (
+                                <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4 shrink-0">
+                                  Current
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground truncate">
+                              <span className="truncate">{link.config.repo}</span>
+                              {link.config.branch && <span>• {link.config.branch}</span>}
+                              {link.config.targetFolder && <span>• {link.config.targetFolder}</span>}
+                            </div>
+                          </button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Remove saved connection for ${link.projectName}`}
+                            onClick={() => {
+                              deleteGitHubProjectLink(link.projectName);
+                              setSavedLinks(listSavedGitHubProjectLinks());
+                              if (isCurrentProject) {
+                                onSaveProjectGitHubConfig?.(undefined);
+                              }
+                            }}
+                            className="size-6 text-muted-foreground hover:text-destructive shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="size-3" />
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
@@ -1187,8 +1501,44 @@ export function GitHubSyncModal({
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-semibold text-foreground flex items-center justify-between">
                   <span>Commit Mode</span>
-                  <span className="text-[10px] text-muted-foreground">Base: {selectedBranch}</span>
+                  <span className="inline-flex items-center gap-2 text-[10px] text-muted-foreground">
+                    <span>Base: {selectedBranch}</span>
+                    {pulledCommitSha && (
+                      <button
+                        type="button"
+                        onClick={handleCheckRemoteUpdates}
+                        disabled={isCheckingRemote}
+                        className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer disabled:opacity-50"
+                        title="Check remote branch for newer commits"
+                      >
+                        <RefreshCw className={`size-2.5 ${isCheckingRemote ? 'animate-spin' : ''}`} />
+                        <span>Check Remote</span>
+                      </button>
+                    )}
+                  </span>
                 </span>
+                {hasRemoteConflict && pulledCommitSha && remoteHeadSha && (
+                  <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <span>
+                        Remote branch <code className="font-mono font-semibold">{selectedBranch}</code> has newer commits since you pulled (
+                        <code className="font-mono">{pulledCommitSha.slice(0, 7)}</code> →{' '}
+                        <code className="font-mono">{remoteHeadSha.slice(0, 7)}</code>).
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isPulling}
+                      onClick={handleRePullAndMerge}
+                      className="h-6 px-2 text-[10px] shrink-0 cursor-pointer border-amber-500/40"
+                    >
+                      {isPulling ? 'Pulling...' : 'Re-Pull & Merge'}
+                    </Button>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -1301,11 +1651,92 @@ export function GitHubSyncModal({
                 </div>
               )}
 
+              <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border bg-background/60">
+                <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
+                  <Checkbox
+                    checked={onlyApproved}
+                    onCheckedChange={checked => setOnlyApproved(Boolean(checked))}
+                  />
+                  <span>
+                    Only include <strong>Approved</strong> keys ({approvedCount}/{items.length})
+                  </span>
+                </label>
+                <Badge variant="outline" className="text-[10px] font-mono">
+                  {exportItems.length} exporting
+                </Badge>
+              </div>
+
+              <div className="border border-border rounded-lg bg-muted/25 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowDiffPreview(prev => !prev)}
+                  className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
+                >
+                  <span>Pre-PR Changes Preview</span>
+                  <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                    <span className="text-emerald-600 dark:text-emerald-400">+{prDiffSummary.added.length}</span>
+                    <span className="text-amber-600 dark:text-amber-400">~{prDiffSummary.modified.length}</span>
+                    <span className="text-destructive">-{prDiffSummary.removed.length}</span>
+                  </div>
+                </button>
+                {showDiffPreview && (
+                  <div className="px-3 pb-2.5 pt-1 border-t border-border/60 text-[11px] space-y-1.5">
+                    {prDiffSummary.added.length === 0 &&
+                    prDiffSummary.modified.length === 0 &&
+                    prDiffSummary.removed.length === 0 ? (
+                      <p className="text-muted-foreground">No key changes detected compared to pulled baseline.</p>
+                    ) : (
+                      <>
+                        {prDiffSummary.added.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">Added:</span>
+                            {prDiffSummary.added.slice(0, 6).map(k => (
+                              <code key={k} className="px-1 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">
+                                {k}
+                              </code>
+                            ))}
+                            {prDiffSummary.added.length > 6 && (
+                              <span className="text-muted-foreground">+{prDiffSummary.added.length - 6} more</span>
+                            )}
+                          </div>
+                        )}
+                        {prDiffSummary.modified.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-semibold text-amber-600 dark:text-amber-400">Modified:</span>
+                            {prDiffSummary.modified.slice(0, 6).map(k => (
+                              <code key={k} className="px-1 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 font-mono text-[10px]">
+                                {k}
+                              </code>
+                            ))}
+                            {prDiffSummary.modified.length > 6 && (
+                              <span className="text-muted-foreground">+{prDiffSummary.modified.length - 6} more</span>
+                            )}
+                          </div>
+                        )}
+                        {prDiffSummary.removed.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-semibold text-destructive">Removed:</span>
+                            {prDiffSummary.removed.slice(0, 6).map(k => (
+                              <code key={k} className="px-1 py-0.5 rounded bg-destructive/10 text-destructive font-mono text-[10px]">
+                                {k}
+                              </code>
+                            ))}
+                            {prDiffSummary.removed.length > 6 && (
+                              <span className="text-muted-foreground">+{prDiffSummary.removed.length - 6} more</span>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="p-3 bg-muted/40 rounded-lg border border-border/80 flex items-center justify-between text-xs">
                 <div>
                   <p className="font-semibold text-foreground">Ready to Export:</p>
                   <p className="text-muted-foreground text-[11px] mt-0.5">
-                    {languages.length} languages ({languages.join(', ')}) · {items.length} translation keys
+                    {languages.length} languages ({languages.join(', ')}) · {exportItems.length} translation keys
                   </p>
                 </div>
                 <Badge variant="outline" className="font-mono text-[10px]">
@@ -1317,7 +1748,7 @@ export function GitHubSyncModal({
                 <Button
                   type="button"
                   onClick={handleSubmitPush}
-                  disabled={isSubmitting || items.length === 0}
+                  disabled={isSubmitting || exportItems.length === 0}
                   className="gap-2 text-xs font-semibold cursor-pointer shadow-xs"
                 >
                   {isSubmitting ? (

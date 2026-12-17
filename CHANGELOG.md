@@ -14,8 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added Cloudflare Pages Functions (`functions/api/github/status.js`, `functions/api/github/auth.js`, `functions/api/github/callback.js`) and a CSP-compliant external callback script (`public/github-oauth-callback.js`) for 1-click GitHub OAuth popup authentication using an `HttpOnly; SameSite=Lax; Secure` state cookie and constant-time state verification.
   - Added `fetchAuthenticatedUser`, `fetchUserRepositories`, and `openGitHubOAuthPopup` in `src/lib/github.ts`.
   - Updated `GitHubSyncModal` with a **Continue with GitHub** OAuth flow, `repo` / `public_repo` scope toggle, connected user banner, searchable Repository Picker dropdown, and preserved Personal Access Token (PAT) fallback.
-- **OAuth & GitHub Client Test Coverage**:
-  - Added unit tests in `functions/__tests__/githubOAuth.test.mjs`, `src/lib/__tests__/github.test.ts`, and `src/components/__tests__/GitHubSyncModal.test.tsx`.
+- **Per-Project GitHub Sync Connections**:
+  - Added non-secret `githubSync` metadata (`repo`, `branch`, `targetFolder`, `targetFormat`, `lastSyncedAt`) to `.jsonlink` project files, local drafts, and Recent Projects, while keeping auth tokens global and encrypted in the device vault.
+  - Added a **Saved Project Connections** quick-switcher in `GitHubSyncModal`, a workspace header linked-repo pill, **Pre-PR Changes Preview** diff counts, remote newer-commit conflict warnings with **Re-Pull & Merge** into `DiffMergeModal`, and an **Only include Approved keys** PR filter.
+- **Multi-Provider AI Translation (OpenRouter, Gemini, Ollama, Custom)**:
+  - Added provider selection in `AiTranslateModal` and `src/lib/openrouter.ts` supporting OpenRouter, Google Gemini OpenAI-compatible API, local Ollama (`http://localhost:11434/v1`), and custom OpenAI-compatible endpoints.
+- **Per-Key Character Limits (`maxLength`) & Visual Context Links (`contextUrl`)**:
+  - Added optional `maxLength` and `contextUrl` (Figma/screenshot links) per key in `AddKeyDialog` and `SpreadsheetTable` row actions, inline character-count badges, clickable context links, and `max-length` warnings in the QA Linter.
+- **1-Click Translation Memory Auto-Fill**:
+  - Added `autoFillMissingFromMemory` and an **Auto-Fill Missing** button in `TranslationMemoryModal` to populate empty cells from exact TM matches with zero AI cost.
+- **Source Code Key Scanner (`jsonlink lint --scan`), CI Template (`init --ci`) & MCP Parity**:
+  - Added `--scan <srcDir>` to `@jsonlink/vite-plugin` CLI and `scanDir` + `maxLength` checks to `@jsonlink/mcp` `lint_translations`, plus `init --ci` to scaffold `.github/workflows/jsonlink-lint.yml`.
+- **OAuth, GitHub Client & App Smoke Test Coverage**:
+  - Added unit tests in `functions/__tests__/githubOAuth.test.mjs`, `src/lib/__tests__/github.test.ts`, `src/components/__tests__/GitHubSyncModal.test.tsx`, `mcp/src/__tests__/mcp.test.ts`, and `src/__tests__/appSmokeFlows.test.tsx`.
+
+### Fixed
+- **Local AI CSP Allowance**: Updated `public/_headers` `connect-src` to allow `http://localhost:*` and `http://127.0.0.1:*` so local Ollama / LM Studio endpoints work in production deployments.
+- **Export Metadata Preservation**: Preserved per-project `githubSync` metadata when exporting `.jsonlink` files via `SaveProjectModal`, `ExitConfirmDialog`, and `ShareModal`.
 
 ---
 

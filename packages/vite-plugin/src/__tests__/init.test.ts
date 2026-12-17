@@ -134,5 +134,25 @@ export default defineConfig({
       expect(result.success).toBe(false);
       expect(result.message).toContain('No Vite configuration found');
     });
+
+    it('scaffolds .github/workflows/jsonlink-lint.yml when withCi is true without overwriting', () => {
+      const configPath = path.join(tempDir, 'vite.config.ts');
+      fs.writeFileSync(configPath, `import { defineConfig } from 'vite';\nexport default defineConfig({ plugins: [] });`);
+
+      const first = runInit(tempDir, { withCi: true });
+      expect(first.success).toBe(true);
+      expect(first.ciWorkflowCreated).toBe(true);
+
+      const workflowPath = path.join(tempDir, '.github', 'workflows', 'jsonlink-lint.yml');
+      expect(fs.existsSync(workflowPath)).toBe(true);
+      const yaml = fs.readFileSync(workflowPath, 'utf-8');
+      expect(yaml).toContain('npx @jsonlink/vite-plugin lint --scan src');
+
+      // Second run must preserve existing workflow
+      fs.writeFileSync(workflowPath, '# custom workflow\n', 'utf-8');
+      const second = runInit(tempDir, { withCi: true });
+      expect(second.ciWorkflowCreated).toBe(false);
+      expect(fs.readFileSync(workflowPath, 'utf-8')).toBe('# custom workflow\n');
+    });
   });
 });
