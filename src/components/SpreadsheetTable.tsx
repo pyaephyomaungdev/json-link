@@ -2250,6 +2250,22 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                       Missing
                                     </span>
                                   )}
+                                  {typeof item.maxLength === 'number' && item.maxLength > 0 && val && (
+                                    <span
+                                      className={`mt-1 inline-flex items-center px-1.5 py-0.5 rounded font-mono text-[10px] font-medium border ${
+                                        val.length > item.maxLength
+                                          ? 'bg-destructive/15 text-destructive border-destructive/30'
+                                          : 'bg-muted text-muted-foreground border-border'
+                                      }`}
+                                      title={
+                                        val.length > item.maxLength
+                                          ? `Exceeds max length (${val.length}/${item.maxLength} chars)`
+                                          : `Character count (${val.length}/${item.maxLength} chars)`
+                                      }
+                                    >
+                                      {val.length}/{item.maxLength}
+                                    </span>
+                                  )}
                                 </div>
                                 <Pencil className="size-3 text-muted-foreground/35 opacity-0 group-hover/valcell:opacity-100 transition-opacity shrink-0 mt-0.5" />
                               </div>

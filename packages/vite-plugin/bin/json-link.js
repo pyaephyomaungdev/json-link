@@ -42,7 +42,18 @@ if (command === 'init') {
   }
   const ignoreExtraVariables = args.includes('--ignore-extra-vars');
 
-  const result = runLint(targetDir, explicitDir, { ignoreExtraVariables });
+  let scanDir = undefined;
+  const scanIndex = args.indexOf('--scan');
+  if (scanIndex !== -1 && args[scanIndex + 1]) {
+    scanDir = args[scanIndex + 1];
+  } else {
+    const scanEq = args.find(a => a.startsWith('--scan='));
+    if (scanEq) {
+      scanDir = scanEq.slice('--scan='.length);
+    }
+  }
+
+  const result = runLint(targetDir, explicitDir, { ignoreExtraVariables, scanDir });
 
   if (result.issues.length > 0) {
     for (const issue of result.issues) {
@@ -65,5 +76,5 @@ if (command === 'init') {
 } else {
   console.log('Usage:');
   console.log('  npx @jsonlink/vite-plugin init');
-  console.log('  npx @jsonlink/vite-plugin lint [--dir <path>] [--ignore-extra-vars]');
+  console.log('  npx @jsonlink/vite-plugin lint [--dir <path>] [--scan <srcDir>] [--ignore-extra-vars]');
 }

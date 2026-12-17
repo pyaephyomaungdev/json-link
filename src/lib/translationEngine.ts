@@ -34,6 +34,7 @@ export type LintCategory =
   | 'variable-mismatch'
   | 'untranslated'
   | 'length-expansion'
+  | 'max-length'
   | 'duplicate'
   | 'empty';
 
@@ -618,6 +619,18 @@ export function runLocalizationLinter(
             details: `Source: "${sourceVal}" | Target: "${val}"`,
           });
         }
+      }
+
+      if (typeof item.maxLength === 'number' && item.maxLength > 0 && val.length > item.maxLength) {
+        issues.push({
+          id: `max-length-${item.key}-${lang}`,
+          key: item.key,
+          lang,
+          category: 'max-length',
+          severity: 'warning',
+          message: `Exceeds character limit (${val.length}/${item.maxLength} chars)`,
+          details: `Current length in ${lang.toUpperCase()} is ${val.length}, exceeding the ${item.maxLength}-character limit.`,
+        });
       }
 
       if (lang !== effectiveSource && sourceVal && sourceVal.length >= 5 && val.length > sourceVal.length * 2.5) {

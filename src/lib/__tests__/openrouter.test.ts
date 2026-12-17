@@ -12,6 +12,7 @@ import {
   testOpenRouterKey,
   translateBatchWithOpenRouter,
   parseAiJsonResponse,
+  resolveAiEndpoint,
 } from '../openrouter';
 
 describe('openrouter.ts', () => {
@@ -243,6 +244,41 @@ describe('openrouter.ts', () => {
       expect(systemPrompt).toContain('JSON Link');
       expect(systemPrompt).not.toContain('[object Object]');
       expect(userPrompt.contextNotes['app.title']).toBe('Main header');
+    });
+  });
+
+  describe('multi-provider AI endpoints', () => {
+    it('resolves endpoints for openrouter, gemini, ollama, and custom providers', () => {
+      expect(resolveAiEndpoint('openrouter')).toBe('https://openrouter.ai/api/v1/chat/completions');
+      expect(resolveAiEndpoint('gemini')).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+      expect(resolveAiEndpoint('ollama')).toBe('http://localhost:11434/v1/chat/completions');
+      expect(resolveAiEndpoint('custom', 'https://my-llm.internal/v1/')).toBe('https://my-llm.internal/v1/chat/completions');
+      expect(() => resolveAiEndpoint('custom', 'ftp://invalid.example')).toThrow(/http:\/\/ or https:\/\//i);
+    });
+
+    it('supports local Ollama without requiring an API key or Authorization header', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify({ hello: 'မင်္ဂလာပါ' }) } }],
+        }),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const res = await translateBatchWithOpenRouter(
+        {
+          apiKey: '',
+          model: 'llama3.2',
+          sourceLang: 'en',
+          targetLang: 'my',
+          items: [{ key: 'hello', sourceText: 'Hello' }],
+        },
+        { provider: 'ollama', baseUrl: 'http://localhost:11434/v1' }
+      );
+
+      expect(res.hello).toBe('မင်္ဂလာပါ');
+      expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:11434/v1/chat/completions');
+      expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
     });
   });
 });

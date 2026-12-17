@@ -246,4 +246,19 @@ describe('linter.ts', () => {
       expect(issue!.message).toContain('Missing translation for MY');
     });
   });
+
+  describe('per-key maxLength limit', () => {
+    it('warns when translation exceeds item.maxLength and passes when within limit', () => {
+      const items: TranslationItem[] = [
+        { key: 'btn.save', en: 'Save', my: 'သိမ်းဆည်းမည်', maxLength: 5 },
+        { key: 'btn.ok', en: 'OK', my: 'အိုကေ', maxLength: 10 },
+      ];
+      const report = runLocalizationLinter(items, ['en', 'my']);
+      const maxIssues = report.issues.filter(i => i.category === 'max-length');
+      expect(maxIssues).toHaveLength(1);
+      expect(maxIssues[0].key).toBe('btn.save');
+      expect(maxIssues[0].lang).toBe('my');
+      expect(maxIssues[0].severity).toBe('warning');
+    });
+  });
 });

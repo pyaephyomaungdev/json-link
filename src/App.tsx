@@ -1755,13 +1755,16 @@ export function App() {
     );
   };
 
-  const handleAddKey = (newKey: string, values: Record<string, string>, description?: string) => {
+  const handleAddKey = (newKey: string, values: Record<string, string>, description?: string, maxLength?: number) => {
     const newItem: TranslationItem = { key: newKey };
     for (const lang of languages) {
       newItem[lang] = values[lang] || '';
     }
     if (description?.trim()) {
       newItem.description = description.trim();
+    }
+    if (typeof maxLength === 'number' && maxLength > 0) {
+      newItem.maxLength = maxLength;
     }
     setItems([newItem, ...items]);
   };
@@ -2276,6 +2279,20 @@ export function App() {
                 >
                   <span className="truncate max-w-[70px] sm:max-w-[150px] md:max-w-[200px]">{projectName}</span>
                   <Pencil className="size-3 text-muted-foreground opacity-40 group-hover:opacity-100 transition-opacity shrink-0" />
+                </button>
+              )}
+              {githubSyncConfig?.repo && (
+                <button
+                  type="button"
+                  onClick={() => setIsGitHubSyncOpen(true)}
+                  className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-muted/70 hover:bg-muted border border-border text-[11px] font-mono text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0 max-w-[220px]"
+                  title={`Linked GitHub repo: ${githubSyncConfig.repo}${githubSyncConfig.branch ? ` (${githubSyncConfig.branch})` : ''} — Click to open GitHub Sync`}
+                >
+                  <GithubIcon className="size-3 shrink-0" />
+                  <span className="truncate">{githubSyncConfig.repo}</span>
+                  {githubSyncConfig.branch && (
+                    <span className="text-primary/80 shrink-0">• {githubSyncConfig.branch}</span>
+                  )}
                 </button>
               )}
             </div>

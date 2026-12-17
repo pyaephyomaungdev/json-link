@@ -192,4 +192,54 @@ describe('GitHubSyncModal', () => {
     fireEvent.click(removeBtn);
     expect(projectLib.getSavedGitHubProjectLink('Mobile App')).toBeUndefined();
   });
+
+  it('shows Pre-PR Changes Preview and filters by Approved keys in Push & Open PR tab', async () => {
+    vi.spyOn(githubLib, 'fetchRepositoryInfo').mockResolvedValueOnce({
+      defaultBranch: 'main',
+      isPrivate: false,
+      description: '',
+    });
+    vi.spyOn(githubLib, 'fetchRepositoryBranches').mockResolvedValueOnce([
+      { name: 'main', commitSha: 'abc123', isDefault: true },
+    ]);
+    vi.spyOn(githubLib, 'discoverLocalesFiles').mockResolvedValueOnce([]);
+
+    const mixedItems = [
+      { key: 'approved.key', en: 'Approved', my: 'အတည်ပြုပြီး', status: 'approved' as const },
+      { key: 'draft.key', en: 'Draft', my: 'မူကြမ်း', status: 'draft' as const },
+    ];
+
+    render(
+      <GitHubSyncModal
+        isOpen={true}
+        onClose={mockOnClose}
+        items={mixedItems}
+        languages={mockLanguages}
+        onImportTranslations={mockOnImportTranslations}
+      />
+    );
+
+    const patInput = screen.getByPlaceholderText(/ghp_/i);
+    fireEvent.change(patInput, { target: { value: 'ghp_test123456' } });
+
+    const repoInput = screen.getByPlaceholderText(/owner\/repo/i);
+    fireEvent.change(repoInput, { target: { value: 'acme/web' } });
+
+    const connectBtn = screen.getByRole('button', { name: /Connect & Scan Locales/i });
+    fireEvent.click(connectBtn);
+
+    const pushTab = await screen.findByRole('button', { name: /3\. Push & Open PR/i });
+    await waitFor(() => {
+      expect((pushTab as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(pushTab);
+
+    expect(await screen.findByText('Pre-PR Changes Preview')).not.toBeNull();
+    expect(screen.getByText(/2 exporting/i)).not.toBeNull();
+
+    const approvedCheckbox = screen.getByRole('checkbox');
+    fireEvent.click(approvedCheckbox);
+
+    expect(screen.getByText(/1 exporting/i)).not.toBeNull();
+  });
 });

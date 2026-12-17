@@ -1703,9 +1703,9 @@ function GitHubSyncSection() {
         </h2>
         <div className="space-y-3">
           <div className="p-4 rounded-xl border border-border bg-card space-y-1.5">
-            <h3 className="text-xs font-bold text-foreground">1. Connect Token</h3>
+            <h3 className="text-xs font-bold text-foreground">1. Connect via GitHub OAuth or PAT</h3>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Accepts fine-grained Personal Access Tokens (Contents &amp; Pull requests read/write). Tokens reside only in browser <code className="font-mono text-xs">localStorage</code>.
+              Sign in with 1-click GitHub OAuth (with <code className="font-mono text-xs">repo</code> or <code className="font-mono text-xs">public_repo</code> scope) or a fine-grained Personal Access Token. Tokens are encrypted with AES-GCM 256 in browser <code className="font-mono text-xs">localStorage</code>, and repository links are saved per project.
             </p>
           </div>
 
@@ -1726,9 +1726,9 @@ function GitHubSyncSection() {
       </section>
 
       <section id="pr-summaries" className="p-4 rounded-xl border border-border bg-card space-y-2">
-        <h3 className="text-xs font-bold text-foreground">Automated PR Metadata</h3>
+        <h3 className="text-xs font-bold text-foreground">Automated PR Metadata &amp; Self-Hosting OAuth</h3>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          Generated Pull Requests include Markdown tables of modified keys, affected locales, diff counts, and verification checksums.
+          Every Pull Request includes a structured summary table, Pre-PR diff counts, optional <strong>Approved-only</strong> filtering, and strict <code className="font-mono text-xs">locales/</code> path verification. For self-hosted Cloudflare Pages deployments, configure <code className="font-mono text-xs">GITHUB_CLIENT_ID</code> and <code className="font-mono text-xs">GITHUB_CLIENT_SECRET</code> environment variables with callback URL <code className="font-mono text-xs">/api/github/callback</code>; state verification uses a stateless <code className="font-mono text-xs">HttpOnly; SameSite=Lax; Secure</code> cookie and CSP-safe external callback script.
         </p>
       </section>
     </article>

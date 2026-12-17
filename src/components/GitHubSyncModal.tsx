@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -240,6 +240,9 @@ export function GitHubSyncModal({
   const [prResult, setPrResult] = useState<GitHubPrResult | null>(null);
   const [copiedPrUrl, setCopiedPrUrl] = useState<boolean>(false);
   const [pulledPathByLang, setPulledPathByLang] = useState<Record<string, string>>({});
+  const [pulledBaseline, setPulledBaseline] = useState<Record<string, Record<string, string>> | null>(null);
+  const [onlyApproved, setOnlyApproved] = useState<boolean>(false);
+  const [showDiffPreview, setShowDiffPreview] = useState<boolean>(true);
 
   // Status & error messages
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -541,6 +544,18 @@ export function GitHubSyncModal({
       }
 
       setPulledPathByLang(pathByLang);
+      const baseline: Record<string, Record<string, string>> = {};
+      for (const item of accumulatedItems) {
+        const entry: Record<string, string> = {};
+        for (const lang of accumulatedLanguages) {
+          const val = item[lang];
+          if (typeof val === 'string') {
+            entry[lang] = val;
+          }
+        }
+        baseline[item.key] = entry;
+      }
+      setPulledBaseline(baseline);
       const firstPulled = filesToFetch[0];
       if (firstPulled) {
         const slash = firstPulled.path.lastIndexOf('/');
@@ -566,6 +581,46 @@ export function GitHubSyncModal({
       setIsPulling(false);
     }
   };
+
+  const exportItems = useMemo(
+    () => (onlyApproved ? items.filter(it => it.status === 'approved') : items),
+    [items, onlyApproved]
+  );
+
+  const approvedCount = useMemo(
+    () => items.filter(it => it.status === 'approved').length,
+    [items]
+  );
+
+  const prDiffSummary = useMemo(() => {
+    if (!pulledBaseline) {
+      return {
+        hasBaseline: false,
+        added: exportItems.map(it => it.key),
+        modified: [] as string[],
+        removed: [] as string[],
+      };
+    }
+    const added: string[] = [];
+    const modified: string[] = [];
+    const currentKeySet = new Set<string>();
+
+    for (const item of exportItems) {
+      currentKeySet.add(item.key);
+      const prev = pulledBaseline[item.key];
+      if (!prev) {
+        added.push(item.key);
+      } else {
+        const changed = languages.some(lang => (item[lang] || '') !== (prev[lang] || ''));
+        if (changed) {
+          modified.push(item.key);
+        }
+      }
+    }
+
+    const removed = Object.keys(pulledBaseline).filter(k => !currentKeySet.has(k));
+    return { hasBaseline: true, added, modified, removed };
+  }, [pulledBaseline, exportItems, languages]);
 
   // Generate serialized file payloads for Push / PR
   const prepareFilesForCommit = (): Array<{ path: string; content: string }> => {
@@ -594,32 +649,32 @@ export function GitHubSyncModal({
 
       if (format === 'json-nested') {
         fileName = `${lang}.json`;
-        const data = generateLanguageJsonData(items, lang, true);
+        const data = generateLanguageJsonData(exportItems, lang, true);
         content = JSON.stringify(data, null, 2);
       } else if (format === 'json-flat') {
         fileName = `${lang}.json`;
-        const data = generateLanguageJsonData(items, lang, false);
+        const data = generateLanguageJsonData(exportItems, lang, false);
         content = JSON.stringify(data, null, 2);
       } else if (format === 'arb') {
         fileName = `app_${lang}.arb`;
-        const data = generateArbData(items, lang);
+        const data = generateArbData(exportItems, lang);
         content = JSON.stringify(data, null, 2);
       } else if (format === 'yaml') {
         fileName = `${lang}.yaml`;
-        const data = generateLanguageJsonData(items, lang, true);
+        const data = generateLanguageJsonData(exportItems, lang, true);
         content = objectToYaml(data);
       } else if (format === 'xml') {
         fileName = `strings_${lang}.xml`;
-        content = generateAndroidXml(items, lang);
+        content = generateAndroidXml(exportItems, lang);
       } else if (format === 'strings') {
         fileName = `${lang}.strings`;
-        content = generateIosStrings(items, lang);
+        content = generateIosStrings(exportItems, lang);
       } else if (format === 'xliff') {
         fileName = `messages_${lang}.xlf`;
-        content = generateXliff(items, lang, sourceLang);
+        content = generateXliff(exportItems, lang, sourceLang);
       } else if (format === 'po') {
         fileName = `${lang}.po`;
-        content = generatePo(items, lang, sourceLang);
+        content = generatePo(exportItems, lang, sourceLang);
       }
 
       const filePath = existingPath || `${cleanFolder}${fileName}`;
@@ -643,8 +698,12 @@ export function GitHubSyncModal({
       return;
     }
 
-    if (items.length === 0 || languages.length === 0) {
-      setErrorMessage('Spreadsheet is empty. Nothing to commit.');
+    if (exportItems.length === 0 || languages.length === 0) {
+      setErrorMessage(
+        onlyApproved
+          ? 'No approved translation keys available to commit.'
+          : 'Spreadsheet is empty. Nothing to commit.'
+      );
       return;
     }
 
@@ -1440,11 +1499,92 @@ export function GitHubSyncModal({
                 </div>
               )}
 
+              <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border bg-background/60">
+                <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
+                  <Checkbox
+                    checked={onlyApproved}
+                    onCheckedChange={checked => setOnlyApproved(Boolean(checked))}
+                  />
+                  <span>
+                    Only include <strong>Approved</strong> keys ({approvedCount}/{items.length})
+                  </span>
+                </label>
+                <Badge variant="outline" className="text-[10px] font-mono">
+                  {exportItems.length} exporting
+                </Badge>
+              </div>
+
+              <div className="border border-border rounded-lg bg-muted/25 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowDiffPreview(prev => !prev)}
+                  className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
+                >
+                  <span>Pre-PR Changes Preview</span>
+                  <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                    <span className="text-emerald-600 dark:text-emerald-400">+{prDiffSummary.added.length}</span>
+                    <span className="text-amber-600 dark:text-amber-400">~{prDiffSummary.modified.length}</span>
+                    <span className="text-destructive">-{prDiffSummary.removed.length}</span>
+                  </div>
+                </button>
+                {showDiffPreview && (
+                  <div className="px-3 pb-2.5 pt-1 border-t border-border/60 text-[11px] space-y-1.5">
+                    {prDiffSummary.added.length === 0 &&
+                    prDiffSummary.modified.length === 0 &&
+                    prDiffSummary.removed.length === 0 ? (
+                      <p className="text-muted-foreground">No key changes detected compared to pulled baseline.</p>
+                    ) : (
+                      <>
+                        {prDiffSummary.added.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">Added:</span>
+                            {prDiffSummary.added.slice(0, 6).map(k => (
+                              <code key={k} className="px-1 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">
+                                {k}
+                              </code>
+                            ))}
+                            {prDiffSummary.added.length > 6 && (
+                              <span className="text-muted-foreground">+{prDiffSummary.added.length - 6} more</span>
+                            )}
+                          </div>
+                        )}
+                        {prDiffSummary.modified.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-semibold text-amber-600 dark:text-amber-400">Modified:</span>
+                            {prDiffSummary.modified.slice(0, 6).map(k => (
+                              <code key={k} className="px-1 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 font-mono text-[10px]">
+                                {k}
+                              </code>
+                            ))}
+                            {prDiffSummary.modified.length > 6 && (
+                              <span className="text-muted-foreground">+{prDiffSummary.modified.length - 6} more</span>
+                            )}
+                          </div>
+                        )}
+                        {prDiffSummary.removed.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-semibold text-destructive">Removed:</span>
+                            {prDiffSummary.removed.slice(0, 6).map(k => (
+                              <code key={k} className="px-1 py-0.5 rounded bg-destructive/10 text-destructive font-mono text-[10px]">
+                                {k}
+                              </code>
+                            ))}
+                            {prDiffSummary.removed.length > 6 && (
+                              <span className="text-muted-foreground">+{prDiffSummary.removed.length - 6} more</span>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="p-3 bg-muted/40 rounded-lg border border-border/80 flex items-center justify-between text-xs">
                 <div>
                   <p className="font-semibold text-foreground">Ready to Export:</p>
                   <p className="text-muted-foreground text-[11px] mt-0.5">
-                    {languages.length} languages ({languages.join(', ')}) · {items.length} translation keys
+                    {languages.length} languages ({languages.join(', ')}) · {exportItems.length} translation keys
                   </p>
                 </div>
                 <Badge variant="outline" className="font-mono text-[10px]">
@@ -1456,7 +1596,7 @@ export function GitHubSyncModal({
                 <Button
                   type="button"
                   onClick={handleSubmitPush}
-                  disabled={isSubmitting || items.length === 0}
+                  disabled={isSubmitting || exportItems.length === 0}
                   className="gap-2 text-xs font-semibold cursor-pointer shadow-xs"
                 >
                   {isSubmitting ? (
