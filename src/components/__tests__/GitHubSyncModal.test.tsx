@@ -242,4 +242,42 @@ describe('GitHubSyncModal', () => {
 
     expect(screen.getByText(/1 exporting/i)).not.toBeNull();
   });
+
+  it('warns when remote branch has newer commits after initial connect/pull', async () => {
+    vi.spyOn(githubLib, 'fetchRepositoryInfo').mockResolvedValueOnce({
+      defaultBranch: 'main',
+      isPrivate: false,
+      description: '',
+    });
+    const branchesSpy = vi
+      .spyOn(githubLib, 'fetchRepositoryBranches')
+      .mockResolvedValueOnce([{ name: 'main', commitSha: '1111111abcdef', isDefault: true }])
+      .mockResolvedValueOnce([{ name: 'main', commitSha: '2222222fedcba', isDefault: true }]);
+    vi.spyOn(githubLib, 'discoverLocalesFiles').mockResolvedValueOnce([]);
+
+    render(
+      <GitHubSyncModal
+        isOpen={true}
+        onClose={mockOnClose}
+        items={mockItems}
+        languages={mockLanguages}
+        onImportTranslations={mockOnImportTranslations}
+      />
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/ghp_/i), { target: { value: 'ghp_test123456' } });
+    fireEvent.change(screen.getByPlaceholderText(/owner\/repo/i), { target: { value: 'acme/web' } });
+    fireEvent.click(screen.getByRole('button', { name: /Connect & Scan Locales/i }));
+
+    const pushTab = await screen.findByRole('button', { name: /3\. Push & Open PR/i });
+    await waitFor(() => {
+      expect((pushTab as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(pushTab);
+
+    await waitFor(() => {
+      expect(branchesSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/has newer commits since you pulled/i)).not.toBeNull();
+    });
+  });
 });

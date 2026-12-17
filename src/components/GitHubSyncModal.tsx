@@ -241,6 +241,9 @@ export function GitHubSyncModal({
   const [copiedPrUrl, setCopiedPrUrl] = useState<boolean>(false);
   const [pulledPathByLang, setPulledPathByLang] = useState<Record<string, string>>({});
   const [pulledBaseline, setPulledBaseline] = useState<Record<string, Record<string, string>> | null>(null);
+  const [pulledCommitSha, setPulledCommitSha] = useState<string | null>(null);
+  const [remoteHeadSha, setRemoteHeadSha] = useState<string | null>(null);
+  const [isCheckingRemote, setIsCheckingRemote] = useState<boolean>(false);
   const [onlyApproved, setOnlyApproved] = useState<boolean>(false);
   const [showDiffPreview, setShowDiffPreview] = useState<boolean>(true);
 
@@ -402,6 +405,9 @@ export function GitHubSyncModal({
       setBranches(branchList);
       const activeBranch = selectedBranch || info.defaultBranch;
       setSelectedBranch(activeBranch);
+      const branchSha = branchList.find(b => b.name === activeBranch)?.commitSha || null;
+      setPulledCommitSha(branchSha);
+      setRemoteHeadSha(branchSha);
 
       // Auto-scan locales files in default branch
       const files = await discoverLocalesFiles(token, repoRef.owner, repoRef.repo, activeBranch);
@@ -441,6 +447,9 @@ export function GitHubSyncModal({
       const files = await discoverLocalesFiles(token, repoRef.owner, repoRef.repo, newBranch);
       setDiscoveredFiles(files);
       setSelectedFilePaths(new Set(files.map(f => f.path)));
+      const branchSha = branches.find(b => b.name === newBranch)?.commitSha || null;
+      setPulledCommitSha(branchSha);
+      setRemoteHeadSha(branchSha);
       persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, newBranch, targetFolder, targetFormat);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to scan branch.');
@@ -556,6 +565,11 @@ export function GitHubSyncModal({
         baseline[item.key] = entry;
       }
       setPulledBaseline(baseline);
+      const branchSha = branches.find(b => b.name === selectedBranch)?.commitSha || null;
+      if (branchSha) {
+        setPulledCommitSha(branchSha);
+        setRemoteHeadSha(branchSha);
+      }
       const firstPulled = filesToFetch[0];
       if (firstPulled) {
         const slash = firstPulled.path.lastIndexOf('/');
@@ -579,6 +593,34 @@ export function GitHubSyncModal({
       setErrorMessage(err.message || 'Failed to pull localization files.');
     } finally {
       setIsPulling(false);
+    }
+  };
+
+  const hasRemoteConflict = Boolean(
+    pulledCommitSha && remoteHeadSha && pulledCommitSha !== remoteHeadSha
+  );
+
+  const handleCheckRemoteUpdates = async () => {
+    const repoRef = validateRepoString(repoInput);
+    if (!repoRef || !token || !selectedBranch) return;
+    setIsCheckingRemote(true);
+    try {
+      const latestBranches = await fetchRepositoryBranches(token, repoRef.owner, repoRef.repo);
+      setBranches(latestBranches);
+      const latestSha = latestBranches.find(b => b.name === selectedBranch)?.commitSha || null;
+      setRemoteHeadSha(latestSha);
+    } catch {
+      // Non-fatal check
+    } finally {
+      setIsCheckingRemote(false);
+    }
+  };
+
+  const handleSwitchToPrTab = () => {
+    if (!repoDetails) return;
+    setActiveTab('pr');
+    if (pulledCommitSha) {
+      handleCheckRemoteUpdates();
     }
   };
 
@@ -839,7 +881,7 @@ export function GitHubSyncModal({
             </button>
             <button
               type="button"
-              onClick={() => repoDetails && setActiveTab('pr')}
+              onClick={handleSwitchToPrTab}
               disabled={!repoDetails}
               className={`flex items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer text-center min-w-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                 activeTab === 'pr'
@@ -1385,8 +1427,46 @@ export function GitHubSyncModal({
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-semibold text-foreground flex items-center justify-between">
                   <span>Commit Mode</span>
-                  <span className="text-[10px] text-muted-foreground">Base: {selectedBranch}</span>
+                  <span className="inline-flex items-center gap-2 text-[10px] text-muted-foreground">
+                    <span>Base: {selectedBranch}</span>
+                    {pulledCommitSha && (
+                      <button
+                        type="button"
+                        onClick={handleCheckRemoteUpdates}
+                        disabled={isCheckingRemote}
+                        className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer disabled:opacity-50"
+                        title="Check remote branch for newer commits"
+                      >
+                        <RefreshCw className={`size-2.5 ${isCheckingRemote ? 'animate-spin' : ''}`} />
+                        <span>Check Remote</span>
+                      </button>
+                    )}
+                  </span>
                 </span>
+                {hasRemoteConflict && pulledCommitSha && remoteHeadSha && (
+                  <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertCircle className="size-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <span>
+                        Remote branch <code className="font-mono font-semibold">{selectedBranch}</code> has newer commits since you pulled (
+                        <code className="font-mono">{pulledCommitSha.slice(0, 7)}</code> →{' '}
+                        <code className="font-mono">{remoteHeadSha.slice(0, 7)}</code>).
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setActiveTab('pull');
+                        handleBranchChange(selectedBranch);
+                      }}
+                      className="h-6 px-2 text-[10px] shrink-0 cursor-pointer border-amber-500/40"
+                    >
+                      Re-Pull Latest
+                    </Button>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"

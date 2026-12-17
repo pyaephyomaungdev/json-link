@@ -323,10 +323,10 @@ All notable changes to **JSON Link** are documented here and tracked in [CHANGEL
 
 #### Added
 * **Stateless GitHub OAuth Sign-In & Repository Picker**: 1-click GitHub OAuth popup flow via Cloudflare Pages Functions (`/api/github/status`, `/api/github/auth`, `/api/github/callback`) with `HttpOnly; SameSite=Lax; Secure` state cookies, CSP-safe external callback script, `repo` / `public_repo` scope toggle, searchable Repository Picker, and preserved PAT fallback.
-* **Per-Project GitHub Sync Connections**: Non-secret `githubSync` metadata (`repo`, `branch`, `targetFolder`, `targetFormat`, `lastSyncedAt`) persisted in `.jsonlink` files, local drafts, and Recent Projects, plus a **Saved Project Connections** quick-switcher, workspace header linked-repo pill, **Pre-PR Changes Preview** diff counts, and **Only include Approved keys** PR filtering.
+* **Per-Project GitHub Sync Connections**: Non-secret `githubSync` metadata (`repo`, `branch`, `targetFolder`, `targetFormat`, `lastSyncedAt`) persisted in `.jsonlink` files, local drafts, and Recent Projects, plus a **Saved Project Connections** quick-switcher, workspace header linked-repo pill, **Pre-PR Changes Preview** diff counts, remote newer-commit warnings, and **Only include Approved keys** PR filtering.
 * **Multi-Provider AI Translation**: Support for OpenRouter, Google Gemini OpenAI-compatible API, local Ollama (`http://localhost:11434/v1`), and custom OpenAI-compatible endpoints in `AiTranslateModal`.
-* **Per-Key Character Limits (`maxLength`)**: Optional max-character limit in `AddKeyDialog`, inline character-count badges in `SpreadsheetTable`, and `max-length` warnings in the QA Linter.
-* **Source Code Key Scanner (`jsonlink lint --scan`)**: `--scan <srcDir>` flag in `@jsonlink/vite-plugin` CLI to detect `missing_in_locales` errors and `unused_key` warnings against source code `t(...)` calls.
+* **Per-Key Character Limits (`maxLength`)**: Optional max-character limit in `AddKeyDialog` and `SpreadsheetTable` row actions, inline character-count badges, and `max-length` warnings in the QA Linter.
+* **Source Code Key Scanner (`jsonlink lint --scan`) & CI Template (`init --ci`)**: `--scan <srcDir>` flag in `@jsonlink/vite-plugin` CLI to detect `missing_in_locales` errors and `unused_key` warnings against source code `t(...)` calls, plus `init --ci` to scaffold `.github/workflows/jsonlink-lint.yml`.
 
 #### Fixed
 * **Local Ollama CSP & Export Metadata**: Allowed `http://localhost:*` and `http://127.0.0.1:*` in `public/_headers` `connect-src` for local AI providers, and preserved `githubSync` metadata when exporting `.jsonlink` files from Save, Exit, and Share modals.

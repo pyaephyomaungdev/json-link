@@ -16,13 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Updated `GitHubSyncModal` with a **Continue with GitHub** OAuth flow, `repo` / `public_repo` scope toggle, connected user banner, searchable Repository Picker dropdown, and preserved Personal Access Token (PAT) fallback.
 - **Per-Project GitHub Sync Connections**:
   - Added non-secret `githubSync` metadata (`repo`, `branch`, `targetFolder`, `targetFormat`, `lastSyncedAt`) to `.jsonlink` project files, local drafts, and Recent Projects, while keeping auth tokens global and encrypted in the device vault.
-  - Added a **Saved Project Connections** quick-switcher in `GitHubSyncModal`, a workspace header linked-repo pill, **Pre-PR Changes Preview** diff counts, and an **Only include Approved keys** PR filter.
+  - Added a **Saved Project Connections** quick-switcher in `GitHubSyncModal`, a workspace header linked-repo pill, **Pre-PR Changes Preview** diff counts, remote newer-commit conflict warnings, and an **Only include Approved keys** PR filter.
 - **Multi-Provider AI Translation (OpenRouter, Gemini, Ollama, Custom)**:
   - Added provider selection in `AiTranslateModal` and `src/lib/openrouter.ts` supporting OpenRouter, Google Gemini OpenAI-compatible API, local Ollama (`http://localhost:11434/v1`), and custom OpenAI-compatible endpoints.
 - **Per-Key Character Limits (`maxLength`)**:
-  - Added optional `maxLength` per key in `AddKeyDialog`, inline character-count badges in `SpreadsheetTable`, and `max-length` warnings in the QA Linter.
-- **Source Code Key Scanner (`jsonlink lint --scan`)**:
-  - Added `--scan <srcDir>` to `@jsonlink/vite-plugin` CLI to flag `missing_in_locales` errors and `unused_key` warnings against source code `t(...)` calls.
+  - Added optional `maxLength` per key in `AddKeyDialog`, inline editing from `SpreadsheetTable` row actions, inline character-count badges, and `max-length` warnings in the QA Linter.
+- **Source Code Key Scanner (`jsonlink lint --scan`) & CI Template (`init --ci`)**:
+  - Added `--scan <srcDir>` to `@jsonlink/vite-plugin` CLI to flag `missing_in_locales` errors and `unused_key` warnings against source code `t(...)` calls, plus `init --ci` to scaffold `.github/workflows/jsonlink-lint.yml`.
 - **OAuth & GitHub Client Test Coverage**:
   - Added unit tests in `functions/__tests__/githubOAuth.test.mjs`, `src/lib/__tests__/github.test.ts`, and `src/components/__tests__/GitHubSyncModal.test.tsx`.
 

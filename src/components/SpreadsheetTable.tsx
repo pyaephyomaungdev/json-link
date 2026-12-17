@@ -81,6 +81,7 @@ interface SpreadsheetTableProps {
   allItems?: TranslationItem[];
   onOpenAiTranslate?: (targetLang?: string, targetKey?: string, targetKeys?: string[]) => void;
   onUpdateRowStatus?: (key: string, status: RowStatus) => void;
+  onUpdateMaxLength?: (key: string, maxLength?: number) => void;
   onBulkUpdateStatus?: (keys: string[], status: RowStatus) => void;
   onBulkDeleteRows?: (keys: string[]) => void;
   filterMissingLang?: string | null;
@@ -152,6 +153,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
   allItems,
   onOpenAiTranslate,
   onUpdateRowStatus,
+  onUpdateMaxLength,
   onBulkUpdateStatus,
   onBulkDeleteRows,
   ignoreExtraVariables = false,
@@ -170,6 +172,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
   onScrollPositionChange,
 }) => {
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
+  const [maxLengthEdit, setMaxLengthEdit] = useState<{ key: string; value: string } | null>(null);
   const [selectedCell, setSelectedCell] = useState<SelectedCell | null>(() => {
     if (items.length > 0) {
       return { key: items[0].key, field: 'key', colIndex: 0, rowIndex: 0 };
@@ -2315,7 +2318,23 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                   <AlertCircle className="size-3.5" />
                                   Mark Needs Review ({selectedRowKeys.size})
                                 </DropdownMenuItem>
-                                {onOpenAiTranslate && (
+                                {onUpdateMaxLength && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setMaxLengthEdit({
+                                    key: item.key,
+                                    value: typeof item.maxLength === 'number' && item.maxLength > 0 ? String(item.maxLength) : '',
+                                  })
+                                }
+                                className="gap-2 cursor-pointer text-xs"
+                              >
+                                <Type className="size-3.5 text-muted-foreground" />
+                                {typeof item.maxLength === 'number' && item.maxLength > 0
+                                  ? `Max Length (${item.maxLength})`
+                                  : 'Set Max Length'}
+                              </DropdownMenuItem>
+                            )}
+                            {onOpenAiTranslate && (
                                   <DropdownMenuItem
                                     onClick={handleBulkAiTranslate}
                                     className="gap-2 cursor-pointer text-xs"
@@ -2346,6 +2365,22 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                   <DropdownMenuSeparator />
                                 </>
                               )
+                            )}
+                            {onUpdateMaxLength && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setMaxLengthEdit({
+                                    key: item.key,
+                                    value: typeof item.maxLength === 'number' && item.maxLength > 0 ? String(item.maxLength) : '',
+                                  })
+                                }
+                                className="gap-2 cursor-pointer text-xs"
+                              >
+                                <Type className="size-3.5 text-muted-foreground" />
+                                {typeof item.maxLength === 'number' && item.maxLength > 0
+                                  ? `Max Length (${item.maxLength})`
+                                  : 'Set Max Length'}
+                              </DropdownMenuItem>
                             )}
                             {onOpenAiTranslate && (
                               <DropdownMenuItem
@@ -3047,6 +3082,67 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
           </button>
         </div>
       )}
+
+      {/* Inline Max Length Edit Dialog */}
+      <Dialog open={Boolean(maxLengthEdit)} onOpenChange={open => !open && setMaxLengthEdit(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold">Set Max Character Limit</DialogTitle>
+            <DialogDescription className="text-xs font-mono truncate">
+              {maxLengthEdit?.key}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-2 text-xs">
+            <label htmlFor="inline-max-length-input" className="text-xs font-medium text-foreground block">
+              Max Characters (leave empty to remove limit)
+            </label>
+            <Input
+              id="inline-max-length-input"
+              type="number"
+              min={1}
+              value={maxLengthEdit?.value ?? ''}
+              onChange={e =>
+                setMaxLengthEdit(prev => (prev ? { ...prev, value: e.target.value } : null))
+              }
+              placeholder="e.g. 24"
+              className="font-mono text-xs"
+            />
+          </DialogBody>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (maxLengthEdit && onUpdateMaxLength) {
+                  onUpdateMaxLength(maxLengthEdit.key, undefined);
+                }
+                setMaxLengthEdit(null);
+              }}
+              className="text-xs cursor-pointer"
+            >
+              Clear Limit
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                if (maxLengthEdit && onUpdateMaxLength) {
+                  const parsed = parseInt(maxLengthEdit.value.trim(), 10);
+                  onUpdateMaxLength(
+                    maxLengthEdit.key,
+                    Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+                  );
+                }
+                setMaxLengthEdit(null);
+              }}
+              className="text-xs cursor-pointer"
+            >
+              Save Limit
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

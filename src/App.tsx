@@ -1670,6 +1670,19 @@ export function App() {
     );
   };
 
+  const handleUpdateMaxLength = (key: string, maxLength?: number) => {
+    setItems(
+      items.map(item => {
+        if (item.key !== key) return item;
+        if (typeof maxLength === 'number' && maxLength > 0) {
+          return { ...item, maxLength };
+        }
+        const { maxLength: _removed, ...rest } = item;
+        return rest as TranslationItem;
+      })
+    );
+  };
+
   const handleDeleteRow = (key: string) => {
     setItems(items.filter(item => item.key !== key));
   };
@@ -2566,6 +2579,7 @@ export function App() {
             languages={languages}
             onUpdateCell={handleUpdateCell}
             onUpdateKey={handleUpdateKey}
+            onUpdateMaxLength={handleUpdateMaxLength}
             onDeleteRow={handleDeleteRow}
             onDuplicateRow={handleDuplicateRow}
             onDeleteLanguage={handleDeleteLanguage}

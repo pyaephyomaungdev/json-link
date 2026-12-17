@@ -6,7 +6,13 @@ export interface InitResult {
   success: boolean;
   viteConfigFile?: string;
   localesCreated?: boolean;
+  ciWorkflowCreated?: boolean;
   message?: string;
+}
+
+export interface InitOptions {
+  withCi?: boolean;
+  scanDir?: string;
 }
 
 export function detectPackageManager(targetDir: string): 'pnpm' | 'yarn' | 'bun' | 'npm' {
@@ -102,7 +108,39 @@ export function scaffoldLocales(targetDir: string): boolean {
   return true;
 }
 
-export function runInit(targetDir = process.cwd()): InitResult {
+export function generateCiWorkflowYaml(scanDir = 'src'): string {
+  return `name: JSON Link Localization Lint
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+
+jobs:
+  i18n-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Lint localization files & scan source keys
+        run: npx @jsonlink/vite-plugin lint --scan ${scanDir}
+`;
+}
+
+export function scaffoldCiWorkflow(targetDir: string, scanDir = 'src'): boolean {
+  const workflowDir = path.join(targetDir, '.github', 'workflows');
+  const workflowPath = path.join(workflowDir, 'jsonlink-lint.yml');
+  if (fs.existsSync(workflowPath)) {
+    return false;
+  }
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.writeFileSync(workflowPath, generateCiWorkflowYaml(scanDir), 'utf-8');
+  return true;
+}
+
+export function runInit(targetDir = process.cwd(), options?: InitOptions): InitResult {
   const configPath = findViteConfig(targetDir);
   if (!configPath) {
     return {
@@ -118,9 +156,13 @@ export function runInit(targetDir = process.cwd()): InitResult {
   }
 
   const localesCreated = scaffoldLocales(targetDir);
+  const ciWorkflowCreated = options?.withCi
+    ? scaffoldCiWorkflow(targetDir, options.scanDir || 'src')
+    : false;
   return {
     success: true,
     viteConfigFile: path.basename(configPath),
     localesCreated,
+    ciWorkflowCreated,
   };
 }
