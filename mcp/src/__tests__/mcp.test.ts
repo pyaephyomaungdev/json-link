@@ -8,6 +8,8 @@ import {
   unicodeToZawgyi,
   unflattenObject,
   extractVariables,
+  lintTranslations,
+  scanSourceKeys,
 } from '../tools.js';
 import { isSafeFilePath, handleToolCall } from '../index.js';
 
@@ -122,6 +124,33 @@ describe('@jsonlink/mcp server & tools', () => {
       const pathological = '"\\a' + '\\"\\a'.repeat(10_000) + ' = ";';
       handleToolCall('read_translations', { content: pathological, filePath: undefined });
       expect(performance.now() - start).toBeLessThan(200);
+    });
+
+    it('checks maxLength and source code usedKeys in lintTranslations & scanSourceKeys', () => {
+      const srcDir = path.join(tempDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(srcDir, 'App.tsx'),
+        `export const View = () => t('btn.save') + i18n.t("missing.key");`
+      );
+
+      const usedKeys = scanSourceKeys(srcDir);
+      expect(usedKeys).toContain('btn.save');
+      expect(usedKeys).toContain('missing.key');
+
+      const report = lintTranslations(
+        [
+          { key: 'btn.save', en: 'Save', my: 'သိမ်းဆည်းမည်', maxLength: 5 },
+          { key: 'old.unused', en: 'Old', my: 'အဟောင်း' },
+        ],
+        ['en', 'my'],
+        'en',
+        { usedKeys }
+      );
+
+      expect(report.issues.some(i => i.category === 'max-length' && i.key === 'btn.save')).toBe(true);
+      expect(report.issues.some(i => i.category === 'missing-in-locales' && i.key === 'missing.key')).toBe(true);
+      expect(report.issues.some(i => i.category === 'unused-key' && i.key === 'old.unused')).toBe(true);
     });
   });
 });

@@ -5,6 +5,7 @@ export interface TranslationItem {
   description?: string; // Developer context, usage notes, or translator comment
   status?: RowStatus; // Workflow review status
   maxLength?: number; // Optional character limit for UI/mobile labels
+  contextUrl?: string; // Optional Figma/screenshot/reference URL for translators
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [lang: string]: any; // e.g. en: "Retry", my: "ထပ်ကြိုးစားမည်"
 }

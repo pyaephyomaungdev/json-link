@@ -23,6 +23,7 @@ import {
   loadTranslationMemory,
   seedMemoryFromItems,
   clearTranslationMemory,
+  autoFillMissingFromMemory,
 } from '@/lib/translationMemory';
 import { ConfirmDialog, ConfirmDialogConfig } from '@/components/ConfirmDialog';
 
@@ -31,6 +32,7 @@ interface TranslationMemoryModalProps {
   onClose: () => void;
   items: TranslationItem[];
   languages: string[];
+  onApplyAutoFill?: (updatedItems: TranslationItem[]) => void;
 }
 
 export function TranslationMemoryModal({
@@ -38,6 +40,7 @@ export function TranslationMemoryModal({
   onClose,
   items,
   languages,
+  onApplyAutoFill,
 }: TranslationMemoryModalProps) {
   const [search, setSearch] = useState('');
   const [selectedLang, setSelectedLang] = useState<string>('all');
@@ -70,6 +73,18 @@ export function TranslationMemoryModal({
     setVersion(v => v + 1);
     setFeedback(`Indexed ${added} segments from active workspace into Translation Memory.`);
     setTimeout(() => setFeedback(null), 3000);
+  };
+
+  const handleAutoFill = () => {
+    if (!onApplyAutoFill) return;
+    const { updatedItems, filledCount } = autoFillMissingFromMemory(items, languages, 'en');
+    if (filledCount > 0) {
+      onApplyAutoFill(updatedItems);
+      setFeedback(`Auto-filled ${filledCount} missing translation${filledCount === 1 ? '' : 's'} from Translation Memory.`);
+    } else {
+      setFeedback('No missing translations matched existing Translation Memory entries.');
+    }
+    setTimeout(() => setFeedback(null), 3500);
   };
 
   const handleClear = () => {
@@ -135,6 +150,20 @@ export function TranslationMemoryModal({
                 <Sparkles className="size-3.5 text-amber-500" />
                 <span>Index Active Workspace</span>
               </Button>
+
+              {onApplyAutoFill && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={handleAutoFill}
+                  disabled={entries.length === 0 || items.length === 0}
+                  className="gap-1.5 text-xs font-semibold cursor-pointer h-7"
+                  title="Fill empty cells from exact Translation Memory matches (0 AI cost)"
+                >
+                  <CheckCircle2 className="size-3.5" />
+                  <span>Auto-Fill Missing</span>
+                </Button>
+              )}
 
               {entries.length > 0 && (
                 <Button

@@ -46,7 +46,9 @@ import {
   Globe,
   Eye,
   Code2,
+  ExternalLink,
 } from 'lucide-react';
+import { sanitizeContextUrl } from '@/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -82,6 +84,7 @@ interface SpreadsheetTableProps {
   onOpenAiTranslate?: (targetLang?: string, targetKey?: string, targetKeys?: string[]) => void;
   onUpdateRowStatus?: (key: string, status: RowStatus) => void;
   onUpdateMaxLength?: (key: string, maxLength?: number) => void;
+  onUpdateContextUrl?: (key: string, contextUrl?: string) => void;
   onBulkUpdateStatus?: (keys: string[], status: RowStatus) => void;
   onBulkDeleteRows?: (keys: string[]) => void;
   filterMissingLang?: string | null;
@@ -154,6 +157,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
   onOpenAiTranslate,
   onUpdateRowStatus,
   onUpdateMaxLength,
+  onUpdateContextUrl,
   onBulkUpdateStatus,
   onBulkDeleteRows,
   ignoreExtraVariables = false,
@@ -173,6 +177,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
 }) => {
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
   const [maxLengthEdit, setMaxLengthEdit] = useState<{ key: string; value: string } | null>(null);
+  const [contextUrlEdit, setContextUrlEdit] = useState<{ key: string; value: string; error?: string } | null>(null);
   const [selectedCell, setSelectedCell] = useState<SelectedCell | null>(() => {
     if (items.length > 0) {
       return { key: items[0].key, field: 'key', colIndex: 0, rowIndex: 0 };
@@ -1952,7 +1957,22 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                 <span className="font-semibold truncate text-foreground">
                                   {item.key}
                                 </span>
-                                <Pencil className="size-3 text-muted-foreground/40 opacity-0 group-hover/keycell:opacity-100 transition-opacity shrink-0" />
+                                <span className="inline-flex items-center gap-1 shrink-0">
+                                  {sanitizeContextUrl(item.contextUrl) && (
+                                    <a
+                                      href={sanitizeContextUrl(item.contextUrl)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={e => e.stopPropagation()}
+                                      className="p-0.5 rounded text-primary hover:bg-primary/10 transition-colors"
+                                      title={`Open context link: ${item.contextUrl}`}
+                                      aria-label={`Open context link for ${item.key}`}
+                                    >
+                                      <ExternalLink className="size-3" />
+                                    </a>
+                                  )}
+                                  <Pencil className="size-3 text-muted-foreground/40 opacity-0 group-hover/keycell:opacity-100 transition-opacity shrink-0" />
+                                </span>
                               </div>
                             )}
                           </td>
@@ -2334,6 +2354,20 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                   : 'Set Max Length'}
                               </DropdownMenuItem>
                             )}
+                            {onUpdateContextUrl && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setContextUrlEdit({
+                                    key: item.key,
+                                    value: item.contextUrl || '',
+                                  })
+                                }
+                                className="gap-2 cursor-pointer text-xs"
+                              >
+                                <ExternalLink className="size-3.5 text-muted-foreground" />
+                                {item.contextUrl ? 'Edit Context Link' : 'Set Context Link'}
+                              </DropdownMenuItem>
+                            )}
                             {onOpenAiTranslate && (
                                   <DropdownMenuItem
                                     onClick={handleBulkAiTranslate}
@@ -2380,6 +2414,20 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                 {typeof item.maxLength === 'number' && item.maxLength > 0
                                   ? `Max Length (${item.maxLength})`
                                   : 'Set Max Length'}
+                              </DropdownMenuItem>
+                            )}
+                            {onUpdateContextUrl && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  setContextUrlEdit({
+                                    key: item.key,
+                                    value: item.contextUrl || '',
+                                  })
+                                }
+                                className="gap-2 cursor-pointer text-xs"
+                              >
+                                <ExternalLink className="size-3.5 text-muted-foreground" />
+                                {item.contextUrl ? 'Edit Context Link' : 'Set Context Link'}
                               </DropdownMenuItem>
                             )}
                             {onOpenAiTranslate && (
@@ -3139,6 +3187,77 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
               className="text-xs cursor-pointer"
             >
               Save Limit
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Inline Context Link Edit Dialog */}
+      <Dialog open={Boolean(contextUrlEdit)} onOpenChange={open => !open && setContextUrlEdit(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold">Set Visual Context Link</DialogTitle>
+            <DialogDescription className="text-xs font-mono truncate">
+              {contextUrlEdit?.key}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-2 text-xs">
+            <label htmlFor="inline-context-url-input" className="text-xs font-medium text-foreground block">
+              Figma / Screenshot URL (http:// or https://)
+            </label>
+            <Input
+              id="inline-context-url-input"
+              type="url"
+              value={contextUrlEdit?.value ?? ''}
+              onChange={e =>
+                setContextUrlEdit(prev => (prev ? { ...prev, value: e.target.value, error: undefined } : null))
+              }
+              placeholder="https://figma.com/file/..."
+              className="font-mono text-xs"
+            />
+            {contextUrlEdit?.error && (
+              <p className="text-[11px] text-destructive font-medium">{contextUrlEdit.error}</p>
+            )}
+          </DialogBody>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (contextUrlEdit && onUpdateContextUrl) {
+                  onUpdateContextUrl(contextUrlEdit.key, undefined);
+                }
+                setContextUrlEdit(null);
+              }}
+              className="text-xs cursor-pointer"
+            >
+              Clear Link
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                if (!contextUrlEdit || !onUpdateContextUrl) return;
+                const trimmed = contextUrlEdit.value.trim();
+                if (!trimmed) {
+                  onUpdateContextUrl(contextUrlEdit.key, undefined);
+                  setContextUrlEdit(null);
+                  return;
+                }
+                const safe = sanitizeContextUrl(trimmed);
+                if (!safe) {
+                  setContextUrlEdit(prev =>
+                    prev ? { ...prev, error: 'Please enter a valid http:// or https:// URL.' } : null
+                  );
+                  return;
+                }
+                onUpdateContextUrl(contextUrlEdit.key, safe);
+                setContextUrlEdit(null);
+              }}
+              className="text-xs cursor-pointer"
+            >
+              Save Link
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -624,6 +624,80 @@ export function GitHubSyncModal({
     }
   };
 
+  const handleRePullAndMerge = async () => {
+    const repoRef = validateRepoString(repoInput);
+    if (!repoRef || !token || !selectedBranch) return;
+    setIsPulling(true);
+    setErrorMessage(null);
+    try {
+      const files =
+        discoveredFiles.length > 0
+          ? discoveredFiles.filter(f => selectedFilePaths.has(f.path))
+          : await discoverLocalesFiles(token, repoRef.owner, repoRef.repo, selectedBranch);
+      if (files.length === 0) {
+        setActiveTab('pull');
+        return;
+      }
+
+      let accumulatedItems: TranslationItem[] = [];
+      let accumulatedLanguages: string[] = [];
+      const pathByLang: Record<string, string> = {};
+
+      for (const file of files) {
+        if (!isAllowedLocalesPath(file.path)) continue;
+        const rawContent = await fetchLocalesFileContent(
+          token,
+          repoRef.owner,
+          repoRef.repo,
+          file.path,
+          selectedBranch
+        );
+        let langData: { [langCode: string]: Record<string, string> } = {};
+        const ext = file.extension.toLowerCase();
+        if (ext === '.json') langData = parseJsonFile(rawContent, file.path);
+        else if (ext === '.arb') {
+          const arb = parseArbFile(rawContent, file.path);
+          langData = translationItemsToLangMap(arb.items, arb.languages);
+        } else if (ext === '.yaml' || ext === '.yml') langData = parseYamlFile(rawContent, file.path);
+        else if (ext === '.xml') langData = applyLanguageHint(parseAndroidXml(rawContent, file.path), file.suggestedLanguage);
+        else if (ext === '.strings') langData = applyLanguageHint(parseIosStrings(rawContent, file.path), file.suggestedLanguage);
+        else if (ext === '.xlf' || ext === '.xliff') langData = applyLanguageHint(parseXliffFile(rawContent, file.path), file.suggestedLanguage);
+        else if (ext === '.po' || ext === '.pot') langData = applyLanguageHint(parsePoFile(rawContent, file.path), file.suggestedLanguage);
+        else langData = parseJsonFile(rawContent, file.path);
+
+        if (Object.keys(langData).length > 0) {
+          for (const lang of Object.keys(langData)) pathByLang[lang] = file.path;
+          const merged = mergeTranslations(accumulatedItems, accumulatedLanguages, langData);
+          accumulatedItems = merged.items;
+          accumulatedLanguages = merged.languages;
+        }
+      }
+
+      if (accumulatedItems.length > 0) {
+        setPulledPathByLang(pathByLang);
+        const baseline: Record<string, Record<string, string>> = {};
+        for (const item of accumulatedItems) {
+          const entry: Record<string, string> = {};
+          for (const lang of accumulatedLanguages) {
+            const val = item[lang];
+            if (typeof val === 'string') entry[lang] = val;
+          }
+          baseline[item.key] = entry;
+        }
+        setPulledBaseline(baseline);
+        if (remoteHeadSha) {
+          setPulledCommitSha(remoteHeadSha);
+        }
+        onImportTranslations(accumulatedItems, accumulatedLanguages);
+        onClose();
+      }
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to pull latest remote translations.');
+    } finally {
+      setIsPulling(false);
+    }
+  };
+
   const exportItems = useMemo(
     () => (onlyApproved ? items.filter(it => it.status === 'approved') : items),
     [items, onlyApproved]
@@ -1457,13 +1531,11 @@ export function GitHubSyncModal({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => {
-                        setActiveTab('pull');
-                        handleBranchChange(selectedBranch);
-                      }}
+                      disabled={isPulling}
+                      onClick={handleRePullAndMerge}
                       className="h-6 px-2 text-[10px] shrink-0 cursor-pointer border-amber-500/40"
                     >
-                      Re-Pull Latest
+                      {isPulling ? 'Pulling...' : 'Re-Pull & Merge'}
                     </Button>
                   </div>
                 )}

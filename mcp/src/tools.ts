@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 export { isZawgyi, zawgyiToUnicode, unicodeToZawgyi } from './myanmarFont.js';
 import { isZawgyi } from './myanmarFont.js';
 
@@ -98,7 +100,10 @@ export interface TranslationItem {
   key: string;
   description?: string;
   status?: 'draft' | 'needs-review' | 'approved';
-  [lang: string]: string | undefined;
+  maxLength?: number;
+  contextUrl?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [lang: string]: any;
 }
 
 export interface LintIssue {
@@ -111,11 +116,54 @@ export interface LintIssue {
   details?: string;
 }
 
+const SCAN_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.dart']);
+const SCAN_SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'build', '.next', 'coverage']);
+
+/**
+ * Recursively scans source files for static t('key'), i18n.t("key"), $t('key'), or translate('key') calls.
+ */
+export function scanSourceKeys(srcDir: string): string[] {
+  const keys = new Set<string>();
+  if (!srcDir || !fs.existsSync(srcDir)) return [];
+
+  const keyCallRegex = /(?:^|[^a-zA-Z0-9_$])(?:i18n\.t|\$t|translate|t)\(\s*(['"])([a-zA-Z0-9_.-]+)\1\s*[,)]/g;
+
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!SCAN_SKIP_DIRS.has(entry.name)) walk(path.join(dir, entry.name));
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (!SCAN_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) continue;
+      try {
+        const content = fs.readFileSync(path.join(dir, entry.name), 'utf8');
+        let match: RegExpExecArray | null;
+        keyCallRegex.lastIndex = 0;
+        while ((match = keyCallRegex.exec(content)) !== null) {
+          if (match[2]) keys.add(match[2]);
+        }
+      } catch {
+        // Ignore unreadable files
+      }
+    }
+  };
+
+  walk(srcDir);
+  return Array.from(keys);
+}
+
 export function lintTranslations(
   items: TranslationItem[],
   languages: string[],
   sourceLang = 'en',
-  options?: { ignoreExtraVariables?: boolean }
+  options?: { ignoreExtraVariables?: boolean; usedKeys?: string[] }
 ): { totalIssues: number; errors: number; warnings: number; issues: LintIssue[] } {
   const issues: LintIssue[] = [];
   const effectiveSource = languages.includes(sourceLang) ? sourceLang : languages[0] || 'en';
@@ -205,7 +253,20 @@ export function lintTranslations(
         }
       }
 
-      // 6. Extreme Length Expansion (> 2.5x source length)
+      // 6. Per-key character limit (maxLength)
+      if (typeof item.maxLength === 'number' && item.maxLength > 0 && val.length > item.maxLength) {
+        issues.push({
+          id: `max-length-${item.key}-${lang}`,
+          key: item.key,
+          lang,
+          category: 'max-length',
+          severity: 'warning',
+          message: `Exceeds character limit (${val.length}/${item.maxLength} chars)`,
+          details: `Current length in ${lang.toUpperCase()} is ${val.length}, exceeding limit ${item.maxLength}.`,
+        });
+      }
+
+      // 7. Extreme Length Expansion (> 2.5x source length)
       if (lang !== effectiveSource && sourceVal && sourceVal.length >= 6 && val.length > sourceVal.length * 2.5) {
         issues.push({
           id: `expansion-${item.key}-${lang}`,
@@ -215,6 +276,35 @@ export function lintTranslations(
           severity: 'info',
           message: `Text expanded by ${Math.round((val.length / sourceVal.length) * 100)}% (${sourceVal.length} → ${val.length} chars)`,
           details: 'Risk of UI button clipping on mobile displays.',
+        });
+      }
+    }
+  }
+
+  if (Array.isArray(options?.usedKeys)) {
+    const usedSet = new Set(options.usedKeys);
+    const localeKeySet = new Set(items.map(i => i.key));
+
+    for (const usedKey of usedSet) {
+      if (!localeKeySet.has(usedKey)) {
+        issues.push({
+          id: `missing-in-locales-${usedKey}`,
+          key: usedKey,
+          category: 'missing-in-locales',
+          severity: 'error',
+          message: `Key "${usedKey}" is referenced in source code but missing from locale items`,
+        });
+      }
+    }
+
+    for (const localeKey of localeKeySet) {
+      if (!usedSet.has(localeKey)) {
+        issues.push({
+          id: `unused-key-${localeKey}`,
+          key: localeKey,
+          category: 'unused-key',
+          severity: 'warning',
+          message: `Key "${localeKey}" is defined in locales but never referenced in scanned source code`,
         });
       }
     }

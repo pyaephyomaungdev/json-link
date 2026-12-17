@@ -10,12 +10,13 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { sanitizeContextUrl } from '@/lib/utils';
 
 interface AddKeyDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   languages: string[];
-  onAddKey: (key: string, values: Record<string, string>, description?: string, maxLength?: number) => void;
+  onAddKey: (key: string, values: Record<string, string>, description?: string, maxLength?: number, contextUrl?: string) => void;
   existingKeys: string[];
 }
 
@@ -29,6 +30,7 @@ export const AddKeyDialog: React.FC<AddKeyDialogProps> = ({
   const [keyName, setKeyName] = useState('');
   const [description, setDescription] = useState('');
   const [maxLengthInput, setMaxLengthInput] = useState('');
+  const [contextUrlInput, setContextUrlInput] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,6 +46,7 @@ export const AddKeyDialog: React.FC<AddKeyDialogProps> = ({
       setKeyName('');
       setDescription('');
       setMaxLengthInput('');
+      setContextUrlInput('');
       setValues({});
       setError(null);
     }
@@ -69,8 +72,11 @@ export const AddKeyDialog: React.FC<AddKeyDialogProps> = ({
 
     const parsedMax = parseInt(maxLengthInput.trim(), 10);
     const maxLength = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : undefined;
+    const contextUrl = sanitizeContextUrl(contextUrlInput);
 
-    if (maxLength !== undefined) {
+    if (contextUrl !== undefined) {
+      onAddKey(trimmedKey, values, description.trim() || undefined, maxLength, contextUrl);
+    } else if (maxLength !== undefined) {
       onAddKey(trimmedKey, values, description.trim() || undefined, maxLength);
     } else {
       onAddKey(trimmedKey, values, description.trim() || undefined);
@@ -132,6 +138,20 @@ export const AddKeyDialog: React.FC<AddKeyDialogProps> = ({
                 value={maxLengthInput}
                 onChange={e => setMaxLengthInput(e.target.value)}
                 placeholder="e.g. 24 (flags translations exceeding limit)"
+                className="text-xs font-mono"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="add-key-context-url" className="text-xs font-semibold text-foreground flex items-center justify-between">
+                <span>Context / Figma URL <span className="text-muted-foreground font-normal">(Optional)</span></span>
+              </label>
+              <Input
+                id="add-key-context-url"
+                type="url"
+                value={contextUrlInput}
+                onChange={e => setContextUrlInput(e.target.value)}
+                placeholder="https://figma.com/file/... or screenshot URL"
                 className="text-xs font-mono"
               />
             </div>

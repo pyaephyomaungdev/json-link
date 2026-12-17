@@ -1683,6 +1683,19 @@ export function App() {
     );
   };
 
+  const handleUpdateContextUrl = (key: string, contextUrl?: string) => {
+    setItems(
+      items.map(item => {
+        if (item.key !== key) return item;
+        if (contextUrl) {
+          return { ...item, contextUrl };
+        }
+        const { contextUrl: _removed, ...rest } = item;
+        return rest as TranslationItem;
+      })
+    );
+  };
+
   const handleDeleteRow = (key: string) => {
     setItems(items.filter(item => item.key !== key));
   };
@@ -1768,7 +1781,13 @@ export function App() {
     );
   };
 
-  const handleAddKey = (newKey: string, values: Record<string, string>, description?: string, maxLength?: number) => {
+  const handleAddKey = (
+    newKey: string,
+    values: Record<string, string>,
+    description?: string,
+    maxLength?: number,
+    contextUrl?: string
+  ) => {
     const newItem: TranslationItem = { key: newKey };
     for (const lang of languages) {
       newItem[lang] = values[lang] || '';
@@ -1778,6 +1797,9 @@ export function App() {
     }
     if (typeof maxLength === 'number' && maxLength > 0) {
       newItem.maxLength = maxLength;
+    }
+    if (contextUrl?.trim()) {
+      newItem.contextUrl = contextUrl.trim();
     }
     setItems([newItem, ...items]);
   };
@@ -2580,6 +2602,7 @@ export function App() {
             onUpdateCell={handleUpdateCell}
             onUpdateKey={handleUpdateKey}
             onUpdateMaxLength={handleUpdateMaxLength}
+            onUpdateContextUrl={handleUpdateContextUrl}
             onDeleteRow={handleDeleteRow}
             onDuplicateRow={handleDuplicateRow}
             onDeleteLanguage={handleDeleteLanguage}
@@ -2888,6 +2911,7 @@ export function App() {
             onClose={() => setIsTranslationMemoryOpen(false)}
             items={items}
             languages={languages}
+            onApplyAutoFill={handleBatchUpdate}
           />
         )}
 
