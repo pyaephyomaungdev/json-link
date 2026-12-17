@@ -791,3 +791,139 @@ export async function commitLocalesDirectly(
     };
   }
 }
+
+export interface GitHubUserProfile {
+  login: string;
+  name?: string | null;
+  avatarUrl?: string;
+}
+
+export interface GitHubUserRepo {
+  fullName: string;
+  owner: string;
+  name: string;
+  defaultBranch: string;
+  isPrivate: boolean;
+  updatedAt: string;
+}
+
+/**
+ * Fetches the authenticated GitHub user profile for the given token.
+ */
+export async function fetchAuthenticatedUser(token: string): Promise<GitHubUserProfile> {
+  const res = await fetch(`${GITHUB_API_BASE}/user`, {
+    headers: {
+      Authorization: `Bearer ${token.trim()}`,
+      Accept: 'application/vnd.github+json',
+    },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to verify GitHub user (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  return {
+    login: data.login,
+    name: data.name ?? null,
+    avatarUrl: data.avatar_url,
+  };
+}
+
+/**
+ * Lists up to 100 recently updated repositories accessible to the authenticated user.
+ */
+export async function fetchUserRepositories(token: string): Promise<GitHubUserRepo[]> {
+  const res = await fetch(
+    `${GITHUB_API_BASE}/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member`,
+    {
+      headers: {
+        Authorization: `Bearer ${token.trim()}`,
+        Accept: 'application/vnd.github+json',
+      },
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to fetch repositories (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  if (!Array.isArray(data)) return [];
+  return data.map((repo: any) => ({
+    fullName: repo.full_name,
+    owner: repo.owner?.login || '',
+    name: repo.name,
+    defaultBranch: repo.default_branch || 'main',
+    isPrivate: Boolean(repo.private),
+    updatedAt: repo.updated_at || '',
+  }));
+}
+
+/**
+ * Opens the stateless Cloudflare Pages GitHub OAuth popup and resolves with the access token.
+ */
+export function openGitHubOAuthPopup(
+  scope: 'repo' | 'public_repo' = 'repo'
+): Promise<{ token: string; scope?: string; user?: GitHubUserProfile }> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('GitHub OAuth requires a browser environment.'));
+  }
+
+  const width = 560;
+  const height = 720;
+  const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+  const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+
+  const popup = window.open(
+    `/api/github/auth?scope=${encodeURIComponent(scope)}`,
+    'jsonlink-github-oauth',
+    `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,status=no`
+  );
+
+  if (!popup) {
+    return Promise.reject(
+      new Error('Pop-up blocked by browser. Please allow pop-ups for this site or use a PAT below.')
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = () => {
+      window.removeEventListener('message', handleMessage);
+      clearInterval(closeTimer);
+    };
+
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.source !== popup) return;
+      if (!event.data || event.data.type !== 'jsonlink-github-oauth') return;
+
+      settled = true;
+      cleanup();
+
+      if (event.data.error) {
+        reject(new Error(String(event.data.error)));
+        return;
+      }
+      if (!event.data.token) {
+        reject(new Error('GitHub OAuth completed without returning an access token.'));
+        return;
+      }
+      resolve({
+        token: String(event.data.token),
+        scope: event.data.scope ? String(event.data.scope) : undefined,
+        user: event.data.user,
+      });
+    };
+
+    const closeTimer = setInterval(() => {
+      if (popup.closed && !settled) {
+        settled = true;
+        cleanup();
+        reject(new Error('GitHub sign-in window was closed before completing.'));
+      }
+    }, 500);
+
+    window.addEventListener('message', handleMessage);
+  });
+}

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.3] - 2026-12-17
+
+### Added
+- **Stateless GitHub OAuth Sign-In & Repository Picker**:
+  - Added Cloudflare Pages Functions (`functions/api/github/status.js`, `functions/api/github/auth.js`, `functions/api/github/callback.js`) and a CSP-compliant external callback script (`public/github-oauth-callback.js`) for 1-click GitHub OAuth popup authentication using an `HttpOnly; SameSite=Lax; Secure` state cookie and constant-time state verification.
+  - Added `fetchAuthenticatedUser`, `fetchUserRepositories`, and `openGitHubOAuthPopup` in `src/lib/github.ts`.
+  - Updated `GitHubSyncModal` with a **Continue with GitHub** OAuth flow, `repo` / `public_repo` scope toggle, connected user banner, searchable Repository Picker dropdown, and preserved Personal Access Token (PAT) fallback.
+- **OAuth & GitHub Client Test Coverage**:
+  - Added unit tests in `functions/__tests__/githubOAuth.test.mjs`, `src/lib/__tests__/github.test.ts`, and `src/components/__tests__/GitHubSyncModal.test.tsx`.
+
+---
+
 ## [1.2.2] - 2026-12-07
 
 ### Added

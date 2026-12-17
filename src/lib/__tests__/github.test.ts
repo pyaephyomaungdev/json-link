@@ -12,6 +12,8 @@ import {
   createPullRequestWithLocales,
   commitLocalesDirectly,
   buildDefaultPrBody,
+  fetchAuthenticatedUser,
+  fetchUserRepositories,
 } from '../github';
 
 describe('GitHub Locales Security Guardrails', () => {
@@ -326,6 +328,64 @@ describe('GitHub Locales Security Guardrails', () => {
       expect(body).toContain('Locales-Only Safety Guard');
       expect(body).toContain('Co-worked & Powered by [JSON Link]');
       expect(body).toContain('https://json-link.pages.dev');
+    });
+  });
+
+  describe('OAuth account & repository helpers', () => {
+    const originalFetch = global.fetch;
+
+    afterEach(() => {
+      global.fetch = originalFetch;
+    });
+
+    it('fetches authenticated user profile and repositories', async () => {
+      global.fetch = vi.fn().mockImplementation(async (url: string) => {
+        if (url.endsWith('/user')) {
+          return {
+            ok: true,
+            json: async () => ({
+              login: 'pyaephyomaungdev',
+              name: 'Pyae Phyo Maung',
+              avatar_url: 'https://avatars.githubusercontent.com/u/1',
+            }),
+          };
+        }
+        if (url.includes('/user/repos')) {
+          return {
+            ok: true,
+            json: async () => [
+              {
+                full_name: 'pyaephyomaungdev/json-link',
+                owner: { login: 'pyaephyomaungdev' },
+                name: 'json-link',
+                default_branch: 'main',
+                private: false,
+                updated_at: '2026-12-17T00:00:00Z',
+              },
+            ],
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      });
+
+      const user = await fetchAuthenticatedUser('gho_test');
+      expect(user).toEqual({
+        login: 'pyaephyomaungdev',
+        name: 'Pyae Phyo Maung',
+        avatarUrl: 'https://avatars.githubusercontent.com/u/1',
+      });
+
+      const repos = await fetchUserRepositories('gho_test');
+      expect(repos).toEqual([
+        {
+          fullName: 'pyaephyomaungdev/json-link',
+          owner: 'pyaephyomaungdev',
+          name: 'json-link',
+          defaultBranch: 'main',
+          isPrivate: false,
+          updatedAt: '2026-12-17T00:00:00Z',
+        },
+      ]);
     });
   });
 });

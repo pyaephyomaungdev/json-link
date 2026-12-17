@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { GitHubSyncModal } from '../GitHubSyncModal';
 import { TranslationItem } from '@/types';
+import * as githubLib from '@/lib/github';
 
 describe('GitHubSyncModal', () => {
   const mockItems: TranslationItem[] = [
@@ -98,5 +99,51 @@ describe('GitHubSyncModal', () => {
     const closeButtons = screen.getAllByRole('button', { name: /close/i });
     fireEvent.click(closeButtons[closeButtons.length - 1]);
     expect(mockOnClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs in with GitHub OAuth popup and populates clickable repository picker', async () => {
+    const oauthSpy = vi.spyOn(githubLib, 'openGitHubOAuthPopup').mockResolvedValue({
+      token: 'gho_oauth_mock_token',
+      scope: 'repo',
+      user: { login: 'octocat', name: 'The Octocat' },
+    });
+    const reposSpy = vi.spyOn(githubLib, 'fetchUserRepositories').mockResolvedValue([
+      {
+        fullName: 'pyaephyomaungdev/json-link',
+        owner: 'pyaephyomaungdev',
+        name: 'json-link',
+        defaultBranch: 'main',
+        isPrivate: false,
+        updatedAt: '2026-12-17T00:00:00Z',
+      },
+    ]);
+
+    render(
+      <GitHubSyncModal
+        isOpen={true}
+        onClose={mockOnClose}
+        items={mockItems}
+        languages={mockLanguages}
+        onImportTranslations={mockOnImportTranslations}
+      />
+    );
+
+    const oauthBtn = screen.getByRole('button', { name: /Continue with GitHub/i });
+    fireEvent.click(oauthBtn);
+
+    await waitFor(() => {
+      expect(oauthSpy).toHaveBeenCalledWith('repo');
+      expect(reposSpy).toHaveBeenCalledWith('gho_oauth_mock_token');
+      expect(screen.getByText('@octocat')).not.toBeNull();
+      expect(screen.getByText('Connected via GitHub OAuth')).not.toBeNull();
+    });
+
+    const repoPickerBtn = await screen.findByRole('button', {
+      name: /pyaephyomaungdev\/json-link/i,
+    });
+    fireEvent.click(repoPickerBtn);
+
+    const repoInput = screen.getByPlaceholderText(/owner\/repo/i) as HTMLInputElement;
+    expect(repoInput.value).toBe('pyaephyomaungdev/json-link');
   });
 });

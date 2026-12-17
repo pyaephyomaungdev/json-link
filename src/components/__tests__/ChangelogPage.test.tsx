@@ -22,9 +22,11 @@ describe('ChangelogPage', () => {
     render(<ChangelogPage {...defaultProps} />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Changelog' })).not.toBeNull();
+    expect(screen.getAllByText('v1.2.3').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('v1.2.2').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('v1.2.1').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('v1.2.0').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('2026-12-17').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('2026-12-07').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('2026-12-06').length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('Unreleased')).toBeNull();
