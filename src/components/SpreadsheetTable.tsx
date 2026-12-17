@@ -1342,7 +1342,8 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
         )}
         <div
           ref={tableWrapperRef}
-          className="relative min-w-full w-max"
+          className="relative"
+          style={allLangsExplicit ? { width: totalTableWidth } : { width: '100%', minWidth: totalTableWidth }}
           onPointerMove={(e) => {
             if (!onPointerMove) return;
             const wrapper = tableWrapperRef.current;
@@ -1354,10 +1355,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
             onPointerLeave?.();
           }}
         >
-          <table
-            style={allLangsExplicit ? { width: totalTableWidth } : { width: '100%', minWidth: totalTableWidth }}
-            className="table-fixed border-separate border-spacing-0 text-left"
-          >
+          <table className="w-full table-fixed border-separate border-spacing-0 text-left">
           {/* Column widths group to ensure columns never squish or jump on scroll */}
           <colgroup>
             <col style={{ width: ROW_NUM_WIDTH, minWidth: ROW_NUM_WIDTH }} />
