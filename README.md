@@ -319,7 +319,7 @@ npm run create:build
 All notable changes to **JSON Link** are documented here and tracked in [CHANGELOG.md](CHANGELOG.md). The project adheres to [Semantic Versioning](https://semver.org/).
 
 <details open>
-<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.2] - 2026-12-07 — XLIFF & GNU gettext, CRDT Array Diffing, ICU Engine, Performance & Security Hardening</strong> (Latest Release)</summary>
+<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.3] - 2026-12-17 — Stateless GitHub OAuth Sign-In & Repository Picker</strong> (Latest Release)</summary>
 
 #### Added
 * **XLIFF 1.2 & 2.0 Bidirectional Support**: Complete parser and generator for `.xlf` and `.xliff` translation formats, preserving translation unit IDs, sources, targets, and developer comments for professional CAT tools.

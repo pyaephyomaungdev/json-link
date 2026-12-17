@@ -28,7 +28,11 @@ import {
   FileCode2,
   Download,
   Lightbulb,
+  Lock,
+  Globe,
+  LogOut,
 } from 'lucide-react';
+import { GithubIcon } from './GithubIcon';
 import { encryptSecret, decryptSecret } from '@/lib/crypto';
 import { TranslationItem } from '@/types';
 import {
@@ -42,9 +46,14 @@ import {
   generateTranslationBranchName,
   buildDefaultPrBody,
   isAllowedLocalesPath,
+  fetchAuthenticatedUser,
+  fetchUserRepositories,
+  openGitHubOAuthPopup,
   GitHubLocalesFile,
   GitHubBranch,
   GitHubPrResult,
+  GitHubUserProfile,
+  GitHubUserRepo,
 } from '@/lib/github';
 import {
   parseJsonFile,
@@ -88,6 +97,20 @@ export function GitHubSyncModal({
   // Authentication & Repo state (persisted locally with AES-GCM encryption)
   const [token, setToken] = useState<string>('');
   const [showToken, setShowToken] = useState<boolean>(false);
+  const [authMethod, setAuthMethod] = useState<'oauth' | 'pat' | null>(() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('jsonlink_github_auth_method') : null;
+      return saved === 'oauth' || saved === 'pat' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const [oauthScope, setOauthScope] = useState<'repo' | 'public_repo'>('repo');
+  const [isOAuthLoading, setIsOAuthLoading] = useState<boolean>(false);
+  const [oauthAvailable, setOauthAvailable] = useState<boolean | null>(null);
+  const [connectedUser, setConnectedUser] = useState<GitHubUserProfile | null>(null);
+  const [userRepos, setUserRepos] = useState<GitHubUserRepo[]>([]);
+  const [isLoadingRepos, setIsLoadingRepos] = useState<boolean>(false);
   const [repoInput, setRepoInput] = useState<string>(() => {
     try {
       return (typeof localStorage !== 'undefined' ? localStorage.getItem('jsonlink_github_repo') : '') || '';
@@ -96,6 +119,45 @@ export function GitHubSyncModal({
     }
   });
   const [repoDetails, setRepoDetails] = useState<{ defaultBranch: string; isPrivate: boolean } | null>(null);
+
+  const loadAccountContext = async (activeToken: string, initialUser?: GitHubUserProfile) => {
+    if (!activeToken.trim()) return;
+    if (initialUser) {
+      setConnectedUser(initialUser);
+    }
+    setIsLoadingRepos(true);
+    try {
+      const [profile, repos] = await Promise.all([
+        initialUser ? Promise.resolve(initialUser) : fetchAuthenticatedUser(activeToken),
+        fetchUserRepositories(activeToken),
+      ]);
+      setConnectedUser(profile);
+      setUserRepos(repos);
+    } catch {
+      // Non-fatal: user can still type owner/repo manually
+    } finally {
+      setIsLoadingRepos(false);
+    }
+  };
+
+  // Check if Cloudflare Pages GitHub OAuth endpoints are configured
+  useEffect(() => {
+    if (!isOpen || oauthAvailable !== null) return;
+    let cancelled = false;
+    fetch('/api/github/status')
+      .then((res) => (res.ok ? res.json() : { configured: false }))
+      .then((data) => {
+        if (!cancelled) {
+          setOauthAvailable(Boolean(data?.configured));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOauthAvailable(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, oauthAvailable]);
 
   // Load and decrypt stored GitHub credentials on mount
   useEffect(() => {
@@ -108,6 +170,7 @@ export function GitHubSyncModal({
           const decrypted = await decryptSecret(encToken);
           if (isMounted && decrypted) {
             setToken(decrypted);
+            loadAccountContext(decrypted);
             return;
           }
         }
@@ -119,6 +182,9 @@ export function GitHubSyncModal({
           if (encrypted) {
             localStorage.setItem('jsonlink_github_token_enc', encrypted);
             localStorage.removeItem('jsonlink_github_token');
+          }
+          if (isMounted) {
+            loadAccountContext(legacyToken);
           }
         }
       } catch (err) {
@@ -173,7 +239,11 @@ export function GitHubSyncModal({
     }
   }, [isOpen, languages, items.length, targetFolder, targetFormat]);
 
-  const handleSaveCredentials = async (newToken: string, newRepo: string) => {
+  const handleSaveCredentials = async (
+    newToken: string,
+    newRepo: string,
+    method: 'oauth' | 'pat' = authMethod || 'pat'
+  ) => {
     try {
       if (typeof localStorage === 'undefined') return;
       if (newToken) {
@@ -181,6 +251,7 @@ export function GitHubSyncModal({
         if (encrypted) {
           localStorage.setItem('jsonlink_github_token_enc', encrypted);
           localStorage.removeItem('jsonlink_github_token');
+          localStorage.setItem('jsonlink_github_auth_method', method);
         } else {
           // Fail-closed: Never store sensitive Personal Access Tokens in plaintext
           localStorage.removeItem('jsonlink_github_token');
@@ -197,15 +268,41 @@ export function GitHubSyncModal({
     }
   };
 
+  const handleGitHubOAuthSignIn = async () => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setIsOAuthLoading(true);
+    try {
+      const result = await openGitHubOAuthPopup(oauthScope);
+      setToken(result.token);
+      setAuthMethod('oauth');
+      await handleSaveCredentials(result.token, repoInput, 'oauth');
+      await loadAccountContext(result.token, result.user);
+      setStatusMessage(
+        result.user?.login
+          ? `Signed in as @${result.user.login}! Select a repository below to scan locales.`
+          : 'Signed in with GitHub! Select a repository below to scan locales.'
+      );
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'GitHub OAuth sign-in failed.');
+    } finally {
+      setIsOAuthLoading(false);
+    }
+  };
+
   const handleClearCredentials = () => {
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem('jsonlink_github_token');
         localStorage.removeItem('jsonlink_github_token_enc');
         localStorage.removeItem('jsonlink_github_repo');
+        localStorage.removeItem('jsonlink_github_auth_method');
       }
     } catch {}
     setToken('');
+    setAuthMethod(null);
+    setConnectedUser(null);
+    setUserRepos([]);
     setRepoInput('');
     setRepoDetails(null);
     setBranches([]);
@@ -566,7 +663,7 @@ export function GitHubSyncModal({
           <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 flex items-start gap-2.5">
             <ShieldCheck className="size-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
             <div className="text-[11px] leading-relaxed">
-              <strong>Strict Locales-Only Safety Guard:</strong> JSON Link enforces a strict client-side path filter that only accesses authorized translation files (<code className="font-mono text-xs">.json</code>, <code className="font-mono text-xs">.arb</code>, <code className="font-mono text-xs">.yaml</code>, <code className="font-mono text-xs">.xml</code>, <code className="font-mono text-xs">.strings</code>). Non-localization files (source code, configs, CI workflows, secrets) are permanently blocked by the app filter from being read or written.
+              <strong>Strict Locales-Only Safety Guard:</strong> JSON Link enforces a strict client-side path filter that only accesses authorized translation files (<code className="font-mono text-xs">.json</code>, <code className="font-mono text-xs">.arb</code>, <code className="font-mono text-xs">.yaml</code>, <code className="font-mono text-xs">.xml</code>, <code className="font-mono text-xs">.strings</code>, <code className="font-mono text-xs">.xlf</code>, <code className="font-mono text-xs">.po</code>). Non-localization files (source code, configs, CI workflows, secrets) are permanently blocked by the app filter from being read or written.
             </div>
           </div>
 
@@ -633,6 +730,117 @@ export function GitHubSyncModal({
 
             {/* TAB 1: CONNECT */}
             <TabsContent value="connect" className="flex flex-col gap-4 pt-3.5">
+              {/* Connected Account Banner OR 1-Click GitHub OAuth */}
+              {connectedUser ? (
+                <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {connectedUser.avatarUrl ? (
+                      <img
+                        src={connectedUser.avatarUrl}
+                        alt={connectedUser.login}
+                        className="size-8 rounded-full border border-border shrink-0"
+                      />
+                    ) : (
+                      <div className="size-8 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                        <GithubIcon className="size-4 text-primary" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-semibold text-foreground truncate">
+                          @{connectedUser.login}
+                        </span>
+                        <Badge variant="outline" className="text-[10px] py-0 h-4 font-mono text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
+                          {authMethod === 'oauth' ? 'Connected via GitHub OAuth' : 'Connected via PAT'}
+                        </Badge>
+                      </div>
+                      {connectedUser.name && (
+                        <p className="text-[11px] text-muted-foreground truncate">{connectedUser.name}</p>
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleClearCredentials}
+                    className="h-7 px-2.5 text-[11px] gap-1 shrink-0 cursor-pointer"
+                  >
+                    <LogOut className="size-3" />
+                    Disconnect
+                  </Button>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-lg border border-border bg-muted/30 flex flex-col gap-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-foreground">
+                        Sign in with GitHub OAuth
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        One-click popup sign-in with automatic repository picker. Token stays AES-GCM encrypted in this browser.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleGitHubOAuthSignIn}
+                      disabled={isOAuthLoading || oauthAvailable === false}
+                      className="h-8 px-3.5 text-xs font-semibold gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      {isOAuthLoading ? (
+                        <RefreshCw className="size-3.5 animate-spin" />
+                      ) : (
+                        <GithubIcon className="size-3.5" />
+                      )}
+                      <span>{isOAuthLoading ? 'Waiting for GitHub...' : 'Continue with GitHub'}</span>
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/50">
+                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span>Scope:</span>
+                      <button
+                        type="button"
+                        onClick={() => setOauthScope('repo')}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-medium cursor-pointer transition-colors ${
+                          oauthScope === 'repo'
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-border/60 bg-background text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        Public &amp; Private repos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOauthScope('public_repo')}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-medium cursor-pointer transition-colors ${
+                          oauthScope === 'public_repo'
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-border/60 bg-background text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        Public repos only
+                      </button>
+                    </div>
+
+                    {oauthAvailable === false && (
+                      <span className="text-[10px] text-amber-600 dark:text-amber-400">
+                        OAuth env vars not configured on this host — use PAT below.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-border/70" />
+                <span className="shrink mx-3 text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
+                  Or connect with a Personal Access Token (PAT)
+                </span>
+                <div className="flex-grow border-t border-border/70" />
+              </div>
+
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <label htmlFor="github-pat-input" className="text-xs font-semibold text-foreground">
@@ -653,7 +861,10 @@ export function GitHubSyncModal({
                     id="github-pat-input"
                     type={showToken ? 'text' : 'password'}
                     value={token}
-                    onChange={e => setToken(e.target.value)}
+                    onChange={e => {
+                      setToken(e.target.value);
+                      if (authMethod !== 'pat') setAuthMethod('pat');
+                    }}
                     placeholder="ghp_xxxxxxxxxxxxxxxxxxxx or github_pat_xxxx..."
                     className="pr-9 font-mono text-xs"
                   />
@@ -670,10 +881,10 @@ export function GitHubSyncModal({
                 <div className="p-3 rounded-lg bg-muted/50 border border-border/60 text-[11px] text-muted-foreground leading-relaxed flex flex-col gap-2 mt-0.5">
                   <div className="flex items-center gap-1.5 font-semibold text-foreground">
                     <Lightbulb className="size-3.5 text-primary shrink-0" />
-                    <span>PAT Scope vs. App Filter</span>
+                    <span>Token Scope vs. App Filter</span>
                   </div>
                   <p>
-                    GitHub tokens require <code className="font-mono text-[10px] px-1 py-0.5 rounded bg-background border border-border/50 text-foreground font-semibold">repo</code> scope (classic) or a fine-grained PAT with <code className="font-mono text-[10px] px-1 py-0.5 rounded bg-background border border-border/50 text-foreground">Contents</code> &amp; <code className="font-mono text-[10px] px-1 py-0.5 rounded bg-background border border-border/50 text-foreground">Pull requests</code> (read/write). While the token grant technically gives repository-level access on GitHub, <strong>JSON Link's client-side app filter strictly restricts all operations to translation files only</strong>.
+                    GitHub tokens require <code className="font-mono text-[10px] px-1 py-0.5 rounded bg-background border border-border/50 text-foreground font-semibold">repo</code> scope (or <code className="font-mono text-[10px] px-1 py-0.5 rounded bg-background border border-border/50 text-foreground">public_repo</code> for public repos, or a fine-grained PAT with <code className="font-mono text-[10px] px-1 py-0.5 rounded bg-background border border-border/50 text-foreground">Contents</code> &amp; <code className="font-mono text-[10px] px-1 py-0.5 rounded bg-background border border-border/50 text-foreground">Pull requests</code>). While the token grant covers repository access on GitHub, <strong>JSON Link&apos;s client-side app filter strictly restricts all operations to translation files only</strong>.
                   </p>
                   <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-300 text-[10px] leading-relaxed flex items-start gap-1.5">
                     <ShieldCheck className="size-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
@@ -685,7 +896,15 @@ export function GitHubSyncModal({
               </div>
 
               <div className="flex flex-col gap-2">
-                <label htmlFor="github-repo-input" className="text-xs font-semibold text-foreground">Target Repository</label>
+                <div className="flex items-center justify-between">
+                  <label htmlFor="github-repo-input" className="text-xs font-semibold text-foreground">Target Repository</label>
+                  {isLoadingRepos && (
+                    <span className="text-[10px] text-muted-foreground inline-flex items-center gap-1">
+                      <RefreshCw className="size-3 animate-spin" />
+                      Loading your repositories...
+                    </span>
+                  )}
+                </div>
                 <Input
                   id="github-repo-input"
                   type="text"
@@ -694,6 +913,52 @@ export function GitHubSyncModal({
                   placeholder="owner/repo (e.g. facebook/react or https://github.com/...)"
                   className="font-mono text-xs"
                 />
+
+                {userRepos.length > 0 && (
+                  <div className="border border-border rounded-lg bg-background/60 overflow-hidden">
+                    <div className="px-2.5 py-1.5 bg-muted/40 border-b border-border flex items-center justify-between text-[10px] font-semibold text-muted-foreground">
+                      <span>Your Repositories ({userRepos.length})</span>
+                      <span>Click to select</span>
+                    </div>
+                    <div className="max-h-36 overflow-y-auto divide-y divide-border/50">
+                      {userRepos
+                        .filter(
+                          (r) =>
+                            !repoInput.trim() ||
+                            r.fullName.toLowerCase().includes(repoInput.trim().toLowerCase()) ||
+                            repoInput.includes('/')
+                        )
+                        .slice(0, 20)
+                        .map((r) => {
+                          const isSelected = repoInput.trim().toLowerCase() === r.fullName.toLowerCase();
+                          return (
+                            <button
+                              key={r.fullName}
+                              type="button"
+                              onClick={() => setRepoInput(r.fullName)}
+                              className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-primary/10 text-primary font-semibold'
+                                  : 'hover:bg-muted/50 text-foreground'
+                              }`}
+                            >
+                              <span className="font-mono truncate flex items-center gap-1.5">
+                                {r.isPrivate ? (
+                                  <Lock className="size-3 text-amber-500 shrink-0" />
+                                ) : (
+                                  <Globe className="size-3 text-muted-foreground shrink-0" />
+                                )}
+                                <span className="truncate">{r.fullName}</span>
+                              </span>
+                              <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                                {r.defaultBranch}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {branches.length > 0 && (
