@@ -406,6 +406,15 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
     return items.some(i => i.description && i.description.trim() !== '');
   });
 
+  const allLangsExplicit =
+    languages.length > 0 && languages.every(lang => columnWidths[lang] !== undefined);
+  const totalTableWidth =
+    ROW_NUM_WIDTH +
+    KEY_COL_WIDTH +
+    (showDescription ? DESC_COL_WIDTH : 0) +
+    languages.reduce((sum, lang) => sum + getLangColWidth(lang), 0) +
+    MENU_COL_WIDTH;
+
   // Clamp selectedCell column index when columns change (e.g. description toggled off)
   useEffect(() => {
     setSelectedCell(prev => {
@@ -1345,8 +1354,11 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
             onPointerLeave?.();
           }}
         >
-          <table className="min-w-full w-max border-separate border-spacing-0 text-left">
-          {/* Column widths group to ensure columns never squish on multiple languages */}
+          <table
+            style={allLangsExplicit ? { width: totalTableWidth } : { width: '100%', minWidth: totalTableWidth }}
+            className="table-fixed border-separate border-spacing-0 text-left"
+          >
+          {/* Column widths group to ensure columns never squish or jump on scroll */}
           <colgroup>
             <col style={{ width: ROW_NUM_WIDTH, minWidth: ROW_NUM_WIDTH }} />
             <col style={{ width: KEY_COL_WIDTH, minWidth: KEY_COL_WIDTH }} />
@@ -1354,7 +1366,10 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
               <col style={{ width: DESC_COL_WIDTH, minWidth: DESC_COL_WIDTH }} />
             )}
             {languages.map(lang => (
-              <col key={lang} style={{ width: getLangColWidth(lang), minWidth: getLangColWidth(lang) }} />
+              <col
+                key={lang}
+                style={columnWidths[lang] !== undefined ? { width: columnWidths[lang] } : undefined}
+              />
             ))}
             <col style={{ width: MENU_COL_WIDTH, minWidth: MENU_COL_WIDTH }} />
           </colgroup>
@@ -1565,7 +1580,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                   <th
                     key={lang}
                     style={{
-                      width: currentWidth,
+                      width: columnWidths[lang],
                       minWidth: currentWidth,
                       left: langLeft,
                     }}
@@ -1918,7 +1933,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                               });
                             }}
                             onContextMenu={(e) => handleCellContextMenu(e, item.key, 'key', rowIdx, 0)}
-                            className={`py-1.5 px-3 font-mono text-xs ${isRowSelected
+                            className={`py-1.5 px-3 font-mono text-xs overflow-hidden ${isRowSelected
                                 ? 'bg-primary/10 dark:bg-primary/20 group-hover:bg-primary/15 dark:group-hover:bg-primary/25'
                                 : 'bg-card group-hover:bg-muted hover:!bg-muted'
                               } ${isKeyFrozen ? 'sticky z-15' : 'relative z-0'} border-b border-border transition-colors cursor-pointer ${getFreezeLineClass(isKeyLastFrozen)} ${isKeySelected
@@ -1950,7 +1965,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                               />
                             ) : (
                               <div
-                                className="group/keycell flex items-center justify-between gap-1.5 cursor-pointer"
+                                className="group/keycell flex items-center justify-between gap-1.5 min-w-0 cursor-pointer"
                                 onDoubleClick={() => handleStartEdit(item.key, 'key', item.key)}
                                 title="Double-click to edit key name"
                               >
@@ -2095,7 +2110,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                             data-cell-field={lang}
                             dir={isRtl ? 'rtl' : 'ltr'}
                             style={{
-                              width: getLangColWidth(lang),
+                              width: columnWidths[lang],
                               minWidth: getLangColWidth(lang),
                               left: langLeft,
                             }}
