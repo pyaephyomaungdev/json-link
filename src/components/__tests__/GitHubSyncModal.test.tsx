@@ -4,6 +4,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { GitHubSyncModal } from '../GitHubSyncModal';
 import { TranslationItem } from '@/types';
 import * as githubLib from '@/lib/github';
+import * as projectLib from '@/lib/project';
 
 describe('GitHubSyncModal', () => {
   const mockItems: TranslationItem[] = [
@@ -145,5 +146,50 @@ describe('GitHubSyncModal', () => {
 
     const repoInput = screen.getByPlaceholderText(/owner\/repo/i) as HTMLInputElement;
     expect(repoInput.value).toBe('pyaephyomaungdev/json-link');
+  });
+
+  it('auto-restores per-project GitHub config and lets user switch or remove saved project connections', () => {
+    projectLib.saveGitHubProjectLink('Mobile App', {
+      repo: 'acme/mobile-l10n',
+      branch: 'develop',
+      targetFolder: 'lib/l10n/',
+      targetFormat: 'arb',
+      lastSyncedAt: '2026-12-17T12:00:00.000Z',
+    });
+
+    const onSaveProjectGitHubConfig = vi.fn();
+
+    render(
+      <GitHubSyncModal
+        isOpen={true}
+        onClose={mockOnClose}
+        items={mockItems}
+        languages={mockLanguages}
+        onImportTranslations={mockOnImportTranslations}
+        projectName="Web App"
+        projectGitHubConfig={{
+          repo: 'acme/web-app',
+          branch: 'main',
+          targetFolder: 'src/locales/',
+          targetFormat: 'json-nested',
+        }}
+        onSaveProjectGitHubConfig={onSaveProjectGitHubConfig}
+      />
+    );
+
+    const repoInput = screen.getByPlaceholderText(/owner\/repo/i) as HTMLInputElement;
+    expect(repoInput.value).toBe('acme/web-app');
+
+    // Saved connection appears and can be clicked to switch repo
+    const savedConnBtn = screen.getByRole('button', { name: /acme\/mobile-l10n/i });
+    fireEvent.click(savedConnBtn);
+    expect(repoInput.value).toBe('acme/mobile-l10n');
+
+    // Delete saved connection
+    const removeBtn = screen.getByRole('button', {
+      name: /Remove saved connection for Mobile App/i,
+    });
+    fireEvent.click(removeBtn);
+    expect(projectLib.getSavedGitHubProjectLink('Mobile App')).toBeUndefined();
   });
 });

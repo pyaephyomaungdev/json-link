@@ -1,8 +1,49 @@
-import { JsonLinkProject, TranslationItem } from '@/types';
+import { GitHubProjectConfig, GitHubSyncFormat, JsonLinkProject, TranslationItem } from '@/types';
 import { downloadBlob } from './exporter';
 import { bytesToBase64Url, base64UrlToBytes, deriveKeyFromPassword } from './shareUrl';
 
 const LOCAL_STORAGE_KEY = 'jsonlink_current_project';
+const GITHUB_PROJECT_LINKS_KEY = 'jsonlink_github_project_links';
+const MAX_GITHUB_PROJECT_LINKS = 30;
+const ALLOWED_GITHUB_FORMATS = new Set<GitHubSyncFormat>([
+  'json-nested',
+  'json-flat',
+  'arb',
+  'yaml',
+  'xml',
+  'strings',
+  'xliff',
+  'po',
+]);
+
+/**
+ * Validates and strips unknown/sensitive fields from a project's GitHub sync metadata.
+ */
+export function sanitizeGitHubSyncConfig(raw: unknown): GitHubProjectConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const repo = typeof obj.repo === 'string' ? obj.repo.trim() : '';
+  if (!repo) {
+    return undefined;
+  }
+
+  const sanitized: GitHubProjectConfig = { repo };
+  if (typeof obj.branch === 'string' && obj.branch.trim()) {
+    sanitized.branch = obj.branch.trim();
+  }
+  if (typeof obj.targetFolder === 'string' && obj.targetFolder.trim()) {
+    sanitized.targetFolder = obj.targetFolder.trim();
+  }
+  if (typeof obj.targetFormat === 'string' && ALLOWED_GITHUB_FORMATS.has(obj.targetFormat as GitHubSyncFormat)) {
+    sanitized.targetFormat = obj.targetFormat as GitHubSyncFormat;
+  }
+  if (typeof obj.lastSyncedAt === 'string' && obj.lastSyncedAt.trim()) {
+    sanitized.lastSyncedAt = obj.lastSyncedAt.trim();
+  }
+  return sanitized;
+}
 
 export interface EncryptedProjectContainer {
   format: 'jsonlink';
@@ -25,12 +66,18 @@ export async function buildProjectFileContent(
   projectName: string,
   items: TranslationItem[],
   languages: string[],
-  password?: string
+  password?: string,
+  githubSync?: GitHubProjectConfig
 ): Promise<string> {
   const cleanName = projectName.trim() || 'my-project';
+  const cleanGitHubSync = sanitizeGitHubSyncConfig(githubSync);
 
   if (password && password.trim()) {
-    const rawPayload = JSON.stringify({ languages, items });
+    const rawPayload = JSON.stringify({
+      languages,
+      items,
+      ...(cleanGitHubSync ? { githubSync: cleanGitHubSync } : {}),
+    });
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await deriveKeyFromPassword(password.trim(), salt, ['encrypt']);
@@ -64,6 +111,7 @@ export async function buildProjectFileContent(
     updatedAt: new Date().toISOString(),
     languages,
     items,
+    ...(cleanGitHubSync ? { githubSync: cleanGitHubSync } : {}),
   };
 
   return JSON.stringify(project, null, 2);
@@ -76,10 +124,11 @@ export async function exportProjectFile(
   projectName: string,
   items: TranslationItem[],
   languages: string[],
-  password?: string
+  password?: string,
+  githubSync?: GitHubProjectConfig
 ): Promise<void> {
   const cleanName = projectName.trim() || 'my-project';
-  const jsonStr = await buildProjectFileContent(cleanName, items, languages, password);
+  const jsonStr = await buildProjectFileContent(cleanName, items, languages, password, githubSync);
   const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8;' });
   const filename = cleanName.endsWith('.jsonlink') ? cleanName : `${cleanName}.jsonlink`;
 
@@ -137,6 +186,8 @@ export async function decryptProjectFile(content: string, password: string): Pro
       throw new Error('Invalid project structure inside encrypted payload.');
     }
 
+    const cleanGitHubSync = sanitizeGitHubSyncConfig(inner.githubSync ?? parsed.githubSync);
+
     return {
       format: 'jsonlink',
       version: parsed.version || '1.0.0',
@@ -144,6 +195,7 @@ export async function decryptProjectFile(content: string, password: string): Pro
       updatedAt: parsed.updatedAt || new Date().toISOString(),
       languages: inner.languages,
       items: inner.items,
+      ...(cleanGitHubSync ? { githubSync: cleanGitHubSync } : {}),
     };
   } catch (err: any) {
     if (err?.name === 'OperationError' || err?.message === 'OperationError') {
@@ -170,6 +222,8 @@ export function parseProjectFile(content: string): JsonLinkProject {
     Array.isArray(parsed.items) &&
     Array.isArray(parsed.languages)
   ) {
+    const cleanGitHubSync = sanitizeGitHubSyncConfig(parsed.githubSync);
+
     return {
       format: 'jsonlink',
       version: parsed.version || '1.0.0',
@@ -177,6 +231,7 @@ export function parseProjectFile(content: string): JsonLinkProject {
       updatedAt: parsed.updatedAt || new Date().toISOString(),
       languages: parsed.languages,
       items: parsed.items,
+      ...(cleanGitHubSync ? { githubSync: cleanGitHubSync } : {}),
     };
   }
 
@@ -320,8 +375,10 @@ export async function clearDraftFromIndexedDb(): Promise<void> {
 export function saveLocalDraft(
   projectName: string,
   items: TranslationItem[],
-  languages: string[]
+  languages: string[],
+  githubSync?: GitHubProjectConfig
 ): void {
+  const cleanGitHubSync = sanitizeGitHubSyncConfig(githubSync);
   const project: JsonLinkProject = {
     format: 'jsonlink',
     version: '1.0.0',
@@ -329,6 +386,7 @@ export function saveLocalDraft(
     updatedAt: new Date().toISOString(),
     languages,
     items,
+    ...(cleanGitHubSync ? { githubSync: cleanGitHubSync } : {}),
   };
 
   if (items.length <= SYNC_LOCALSTORAGE_ROW_LIMIT) {
@@ -590,5 +648,97 @@ export async function clearRecentProjects(): Promise<void> {
       resolve();
     }
   });
+}
+
+export interface SavedGitHubProjectLink {
+  projectName: string;
+  config: GitHubProjectConfig;
+}
+
+function readGitHubProjectLinks(): SavedGitHubProjectLink[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(GITHUB_PROJECT_LINKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: SavedGitHubProjectLink[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const projectName = typeof item.projectName === 'string' ? item.projectName.trim() : '';
+      const config = sanitizeGitHubSyncConfig(item.config);
+      if (projectName && config) {
+        valid.push({ projectName, config });
+      }
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+function writeGitHubProjectLinks(links: SavedGitHubProjectLink[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(GITHUB_PROJECT_LINKS_KEY, JSON.stringify(links.slice(0, MAX_GITHUB_PROJECT_LINKS)));
+  } catch {}
+}
+
+/**
+ * Lists all per-project GitHub repository links sorted by most recently synced.
+ */
+export function listSavedGitHubProjectLinks(): SavedGitHubProjectLink[] {
+  const links = readGitHubProjectLinks();
+  return links.sort((a, b) => {
+    const tA = a.config.lastSyncedAt ? Date.parse(a.config.lastSyncedAt) || 0 : 0;
+    const tB = b.config.lastSyncedAt ? Date.parse(b.config.lastSyncedAt) || 0 : 0;
+    return tB - tA;
+  });
+}
+
+/**
+ * Looks up a saved GitHub sync config for the given project name (case-insensitive).
+ */
+export function getSavedGitHubProjectLink(projectName: string): GitHubProjectConfig | undefined {
+  const normalized = projectName.trim().toLowerCase();
+  if (!normalized) return undefined;
+  const match = readGitHubProjectLinks().find(
+    link => link.projectName.toLowerCase() === normalized
+  );
+  return match?.config;
+}
+
+/**
+ * Saves or updates a non-secret GitHub sync config for a project.
+ */
+export function saveGitHubProjectLink(
+  projectName: string,
+  config: GitHubProjectConfig
+): GitHubProjectConfig | undefined {
+  const cleanName = projectName.trim() || 'translations';
+  const cleanConfig = sanitizeGitHubSyncConfig({
+    ...config,
+    lastSyncedAt: config.lastSyncedAt || new Date().toISOString(),
+  });
+  if (!cleanConfig) return undefined;
+
+  const existing = readGitHubProjectLinks().filter(
+    link => link.projectName.toLowerCase() !== cleanName.toLowerCase()
+  );
+  existing.unshift({ projectName: cleanName, config: cleanConfig });
+  writeGitHubProjectLinks(existing);
+  return cleanConfig;
+}
+
+/**
+ * Deletes the saved GitHub sync config for a project (case-insensitive).
+ */
+export function deleteGitHubProjectLink(projectName: string): void {
+  const normalized = projectName.trim().toLowerCase();
+  if (!normalized) return;
+  const filtered = readGitHubProjectLinks().filter(
+    link => link.projectName.toLowerCase() !== normalized
+  );
+  writeGitHubProjectLinks(filtered);
 }
 

@@ -46,6 +46,24 @@ export interface ImportSummary {
   sampleKeys: string[];
 }
 
+export type GitHubSyncFormat =
+  | 'json-nested'
+  | 'json-flat'
+  | 'arb'
+  | 'yaml'
+  | 'xml'
+  | 'strings'
+  | 'xliff'
+  | 'po';
+
+export interface GitHubProjectConfig {
+  repo: string;
+  branch?: string;
+  targetFolder?: string;
+  targetFormat?: GitHubSyncFormat;
+  lastSyncedAt?: string;
+}
+
 export interface JsonLinkProject {
   format: 'jsonlink';
   version: string;
@@ -53,4 +71,5 @@ export interface JsonLinkProject {
   updatedAt: string;
   languages: string[];
   items: TranslationItem[];
+  githubSync?: GitHubProjectConfig;
 }

@@ -13,6 +13,11 @@ import {
   listRecentProjects,
   deleteRecentProject,
   clearRecentProjects,
+  sanitizeGitHubSyncConfig,
+  listSavedGitHubProjectLinks,
+  getSavedGitHubProjectLink,
+  saveGitHubProjectLink,
+  deleteGitHubProjectLink,
 } from '../project';
 import { TranslationItem, JsonLinkProject } from '@/types';
 
@@ -308,6 +313,73 @@ describe('project.ts', () => {
       expect(loaded).not.toBeNull();
       expect(loaded?.name).toBe('async-draft');
       expect(loaded?.items[0].key).toBe('hi');
+    });
+  });
+
+  describe('per-project GitHub sync metadata & saved links', () => {
+    beforeEach(() => {
+      localStorage.removeItem('jsonlink_github_project_links');
+    });
+
+    it('sanitizes githubSync and strips unexpected sensitive fields like token', () => {
+      const sanitized = sanitizeGitHubSyncConfig({
+        repo: 'octocat/hello-world',
+        branch: 'development',
+        targetFolder: 'src/locales/',
+        targetFormat: 'json-nested',
+        token: 'ghp_secret_should_not_persist',
+      });
+      expect(sanitized).toEqual({
+        repo: 'octocat/hello-world',
+        branch: 'development',
+        targetFolder: 'src/locales/',
+        targetFormat: 'json-nested',
+      });
+      expect((sanitized as any).token).toBeUndefined();
+      expect(sanitizeGitHubSyncConfig({ repo: '' })).toBeUndefined();
+    });
+
+    it('round-trips githubSync in plain and encrypted .jsonlink project files', async () => {
+      const githubSync = {
+        repo: 'pyaephyomaungdev/json-link',
+        branch: 'development',
+        targetFolder: 'locales/',
+        targetFormat: 'arb' as const,
+      };
+      const items: TranslationItem[] = [{ key: 'hello', en: 'Hello' }];
+
+      const plain = await buildProjectFileContent('mobile-app', items, ['en'], undefined, githubSync);
+      const parsedPlain = parseProjectFile(plain);
+      expect(parsedPlain.githubSync).toEqual(githubSync);
+
+      const encrypted = await buildProjectFileContent('mobile-app', items, ['en'], 'pass123', githubSync);
+      const parsedEncrypted = await decryptProjectFile(encrypted, 'pass123');
+      expect(parsedEncrypted.githubSync).toEqual(githubSync);
+    });
+
+    it('saves, looks up, lists, and deletes per-project GitHub links', () => {
+      saveGitHubProjectLink('Web App', {
+        repo: 'acme/web',
+        branch: 'main',
+        targetFolder: 'src/i18n/',
+        targetFormat: 'json-nested',
+        lastSyncedAt: '2026-12-17T10:00:00.000Z',
+      });
+      saveGitHubProjectLink('Mobile App', {
+        repo: 'acme/mobile',
+        branch: 'develop',
+        targetFolder: 'lib/l10n/',
+        targetFormat: 'arb',
+        lastSyncedAt: '2026-12-17T12:00:00.000Z',
+      });
+
+      expect(getSavedGitHubProjectLink('web app')?.repo).toBe('acme/web');
+      const all = listSavedGitHubProjectLinks();
+      expect(all.map(l => l.projectName)).toEqual(['Mobile App', 'Web App']);
+
+      deleteGitHubProjectLink('Web App');
+      expect(getSavedGitHubProjectLink('Web App')).toBeUndefined();
+      expect(listSavedGitHubProjectLinks()).toHaveLength(1);
     });
   });
 });

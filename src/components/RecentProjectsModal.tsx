@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { FolderOpen, Clock, Trash2, ArrowUpRight, FileSpreadsheet } from 'lucide-react';
+import { FolderOpen, Clock, Trash2, ArrowUpRight, FileSpreadsheet, Link2 } from 'lucide-react';
 import { RecentProject, listRecentProjects, deleteRecentProject, clearRecentProjects } from '@/lib/project';
 import { JsonLinkProject } from '@/types';
 
@@ -121,6 +121,16 @@ export const RecentProjectsModal: React.FC<RecentProjectsModalProps> = ({
                       <Badge variant="outline" className="text-[10px] px-1.5 py-0">
                         {proj.itemCount} {proj.itemCount === 1 ? 'key' : 'keys'}
                       </Badge>
+                      {proj.projectData?.githubSync?.repo && (
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] px-1.5 py-0 font-mono inline-flex items-center gap-1 max-w-[180px] truncate"
+                          title={`Linked GitHub repo: ${proj.projectData.githubSync.repo}`}
+                        >
+                          <Link2 className="size-2.5 shrink-0" />
+                          <span className="truncate">{proj.projectData.githubSync.repo}</span>
+                        </Badge>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 text-[11px] text-muted-foreground">

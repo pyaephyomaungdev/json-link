@@ -31,10 +31,19 @@ import {
   Lock,
   Globe,
   LogOut,
+  Trash2,
+  Bookmark,
 } from 'lucide-react';
 import { GithubIcon } from './GithubIcon';
 import { encryptSecret, decryptSecret } from '@/lib/crypto';
-import { TranslationItem } from '@/types';
+import {
+  SavedGitHubProjectLink,
+  listSavedGitHubProjectLinks,
+  getSavedGitHubProjectLink,
+  saveGitHubProjectLink,
+  deleteGitHubProjectLink,
+} from '@/lib/project';
+import { GitHubProjectConfig, GitHubSyncFormat, TranslationItem } from '@/types';
 import {
   validateRepoString,
   fetchRepositoryInfo,
@@ -83,6 +92,9 @@ interface GitHubSyncModalProps {
   items: TranslationItem[];
   languages: string[];
   onImportTranslations: (items: TranslationItem[], languages: string[]) => void;
+  projectName?: string;
+  projectGitHubConfig?: GitHubProjectConfig;
+  onSaveProjectGitHubConfig?: (config: GitHubProjectConfig | undefined) => void;
 }
 
 export function GitHubSyncModal({
@@ -91,6 +103,9 @@ export function GitHubSyncModal({
   items,
   languages,
   onImportTranslations,
+  projectName,
+  projectGitHubConfig,
+  onSaveProjectGitHubConfig,
 }: GitHubSyncModalProps) {
   const [activeTab, setActiveTab] = useState<'connect' | 'pull' | 'pr'>('connect');
 
@@ -112,12 +127,18 @@ export function GitHubSyncModal({
   const [userRepos, setUserRepos] = useState<GitHubUserRepo[]>([]);
   const [isLoadingRepos, setIsLoadingRepos] = useState<boolean>(false);
   const [repoInput, setRepoInput] = useState<string>(() => {
+    if (projectGitHubConfig?.repo) return projectGitHubConfig.repo;
+    if (projectName) {
+      const saved = getSavedGitHubProjectLink(projectName);
+      if (saved?.repo) return saved.repo;
+    }
     try {
       return (typeof localStorage !== 'undefined' ? localStorage.getItem('jsonlink_github_repo') : '') || '';
     } catch {
       return '';
     }
   });
+  const [savedLinks, setSavedLinks] = useState<SavedGitHubProjectLink[]>(() => listSavedGitHubProjectLinks());
   const [repoDetails, setRepoDetails] = useState<{ defaultBranch: string; isPrivate: boolean } | null>(null);
 
   const loadAccountContext = async (activeToken: string, initialUser?: GitHubUserProfile) => {
@@ -209,7 +230,7 @@ export function GitHubSyncModal({
 
   // Push / PR state
   const [targetFolder, setTargetFolder] = useState<string>('locales/');
-  const [targetFormat, setTargetFormat] = useState<'json-nested' | 'json-flat' | 'arb' | 'yaml' | 'xml' | 'strings' | 'xliff' | 'po'>('json-nested');
+  const [targetFormat, setTargetFormat] = useState<GitHubSyncFormat>('json-nested');
   const [newBranchName, setNewBranchName] = useState<string>('');
   const [prTitle, setPrTitle] = useState<string>('i18n: update translations via JSON Link');
   const [prBody, setPrBody] = useState<string>('');
@@ -223,6 +244,45 @@ export function GitHubSyncModal({
   // Status & error messages
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const persistProjectLink = (
+    repoSlug: string,
+    branchName?: string,
+    folder?: string,
+    format?: GitHubSyncFormat
+  ) => {
+    const saved = saveGitHubProjectLink(projectName || 'translations', {
+      repo: repoSlug,
+      branch: branchName || undefined,
+      targetFolder: folder || undefined,
+      targetFormat: format,
+      lastSyncedAt: new Date().toISOString(),
+    });
+    setSavedLinks(listSavedGitHubProjectLinks());
+    if (saved) {
+      onSaveProjectGitHubConfig?.(saved);
+    }
+  };
+
+  // Restore per-project GitHub repo/branch/folder/format when modal opens or project changes
+  useEffect(() => {
+    if (!isOpen) return;
+    setSavedLinks(listSavedGitHubProjectLinks());
+    const activeConfig =
+      projectGitHubConfig || (projectName ? getSavedGitHubProjectLink(projectName) : undefined);
+
+    if (activeConfig?.repo) {
+      setRepoInput(activeConfig.repo);
+      setSelectedBranch(activeConfig.branch || '');
+      if (activeConfig.targetFolder) setTargetFolder(activeConfig.targetFolder);
+      if (activeConfig.targetFormat) setTargetFormat(activeConfig.targetFormat);
+    } else {
+      try {
+        const fallback = (typeof localStorage !== 'undefined' ? localStorage.getItem('jsonlink_github_repo') : '') || '';
+        setRepoInput(fallback);
+      } catch {}
+    }
+  }, [isOpen, projectName, projectGitHubConfig]);
 
   // Initial branch generation and informative PR body
   useEffect(() => {
@@ -346,14 +406,17 @@ export function GitHubSyncModal({
       setSelectedFilePaths(new Set(files.map(f => f.path)));
 
       // Auto-detect target folder if files found
+      let nextFolder = targetFolder;
       if (files.length > 0) {
         const firstPath = files[0].path;
         const lastSlash = firstPath.lastIndexOf('/');
         if (lastSlash !== -1) {
-          setTargetFolder(firstPath.slice(0, lastSlash + 1));
+          nextFolder = firstPath.slice(0, lastSlash + 1);
+          setTargetFolder(nextFolder);
         }
       }
 
+      persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, activeBranch, nextFolder, targetFormat);
       setStatusMessage(`Connected to ${repoRef.owner}/${repoRef.repo}! Found ${files.length} localization files.`);
       setActiveTab('pull');
     } catch (err: any) {
@@ -375,6 +438,7 @@ export function GitHubSyncModal({
       const files = await discoverLocalesFiles(token, repoRef.owner, repoRef.repo, newBranch);
       setDiscoveredFiles(files);
       setSelectedFilePaths(new Set(files.map(f => f.path)));
+      persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, newBranch, targetFolder, targetFormat);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to scan branch.');
     } finally {
@@ -610,6 +674,7 @@ export function GitHubSyncModal({
         }
 
         setPrResult(result);
+        persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, selectedBranch, targetFolder, targetFormat);
         setStatusMessage(`Pull Request #${result.pullRequestNumber} opened successfully!`);
       } else {
         const result = await commitLocalesDirectly({
@@ -625,6 +690,7 @@ export function GitHubSyncModal({
           throw new Error(result.error || 'Failed to commit directly.');
         }
 
+        persistProjectLink(`${repoRef.owner}/${repoRef.repo}`, selectedBranch, targetFolder, targetFormat);
         setStatusMessage(`Committed ${filesToCommit.length} localization files directly to "${selectedBranch}"!`);
       }
     } catch (err: any) {
@@ -894,6 +960,79 @@ export function GitHubSyncModal({
                   </div>
                 </div>
               </div>
+
+              {savedLinks.length > 0 && (
+                <div className="border border-border rounded-lg bg-muted/20 overflow-hidden">
+                  <div className="px-2.5 py-1.5 bg-muted/40 border-b border-border flex items-center justify-between text-[10px] font-semibold text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Bookmark className="size-3 text-primary" />
+                      Saved Project Connections ({savedLinks.length})
+                    </span>
+                    <span>Click to apply</span>
+                  </div>
+                  <div className="max-h-32 overflow-y-auto divide-y divide-border/50">
+                    {savedLinks.map(link => {
+                      const isCurrentProject =
+                        Boolean(projectName) &&
+                        link.projectName.toLowerCase() === projectName!.trim().toLowerCase();
+                      const isApplied =
+                        repoInput.trim().toLowerCase() === link.config.repo.toLowerCase();
+                      return (
+                        <div
+                          key={link.projectName}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs transition-colors ${
+                            isApplied ? 'bg-primary/10' : 'hover:bg-muted/50'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRepoInput(link.config.repo);
+                              if (link.config.branch) setSelectedBranch(link.config.branch);
+                              if (link.config.targetFolder) setTargetFolder(link.config.targetFolder);
+                              if (link.config.targetFormat) setTargetFormat(link.config.targetFormat);
+                              setStatusMessage(`Applied saved connection for "${link.projectName}" (${link.config.repo}).`);
+                            }}
+                            className="flex-1 min-w-0 text-left flex flex-col gap-0.5 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-semibold text-foreground truncate">
+                                {link.projectName}
+                              </span>
+                              {isCurrentProject && (
+                                <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4 shrink-0">
+                                  Current
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground truncate">
+                              <span className="truncate">{link.config.repo}</span>
+                              {link.config.branch && <span>• {link.config.branch}</span>}
+                              {link.config.targetFolder && <span>• {link.config.targetFolder}</span>}
+                            </div>
+                          </button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Remove saved connection for ${link.projectName}`}
+                            onClick={() => {
+                              deleteGitHubProjectLink(link.projectName);
+                              setSavedLinks(listSavedGitHubProjectLinks());
+                              if (isCurrentProject) {
+                                onSaveProjectGitHubConfig?.(undefined);
+                              }
+                            }}
+                            className="size-6 text-muted-foreground hover:text-destructive shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="size-3" />
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
