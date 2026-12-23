@@ -12,8 +12,10 @@ import {
   lintTranslations,
   scanSourceKeys,
   exportFormat,
+  flattenObject,
   TranslationItem,
 } from './tools.js';
+import { parseAndroidResources } from './androidXml.js';
 
 interface JsonRpcRequest {
   jsonrpc: string;
@@ -33,7 +35,27 @@ interface JsonRpcResponse {
   };
 }
 
+const SERVER_VERSION: string = JSON.parse(
+  fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+).version;
+
 const ALLOWED_FILE_EXTENSIONS = ['.json', '.jsonlink', '.arb', '.xml', '.strings', '.yaml', '.yml', '.csv', '.xlf', '.xliff', '.po', '.pot'];
+
+function resolveWorkspaceRoot(): string {
+  return fs.realpathSync(process.env.JSONLINK_WORKSPACE || process.cwd());
+}
+
+/** Reads a translation file. The path is checked and opened relative to the same root. */
+function readWorkspaceFile(filePath: string): { content: string } | { error: string } {
+  if (!isSafeFilePath(filePath)) {
+    return {
+      error: `Access denied: only translation files (${ALLOWED_FILE_EXTENSIONS.join(', ')}) inside the workspace can be accessed.`,
+    };
+  }
+  const resolved = path.resolve(resolveWorkspaceRoot(), filePath);
+  if (!fs.existsSync(resolved)) return { error: `File not found: ${filePath}` };
+  return { content: fs.readFileSync(resolved, 'utf8') };
+}
 
 export function isSafeFilePath(filePath: string, workspaceRoot?: string): boolean {
   if (!filePath || typeof filePath !== 'string' || filePath.includes('\0')) return false;
@@ -161,8 +183,8 @@ function extractTagContent(xml: string, tagName: string): string | null {
 
 function scanXmlUnits(
   xml: string,
-  tagName: 'string' | 'trans-unit' | 'unit',
-  attrName: 'name' | 'id'
+  tagName: 'trans-unit' | 'unit',
+  attrName: 'id'
 ): Array<{ key: string; body: string }> {
   const results: Array<{ key: string; body: string }> = [];
   const lower = xml.toLowerCase();
@@ -350,31 +372,21 @@ export function handleToolCall(name: string, args: any): any {
       let languages: string[] = args.languages || [];
 
       if (args.filePath) {
-        if (!isSafeFilePath(args.filePath)) {
-          return { error: `Access denied: only translation files (${ALLOWED_FILE_EXTENSIONS.join(', ')}) can be accessed.` };
-        }
-        const p = path.resolve(args.filePath);
-        if (fs.existsSync(p)) {
-          const content = fs.readFileSync(p, 'utf8');
-          try {
-            const parsed = JSON.parse(content);
-            if (parsed.format === 'jsonlink' && Array.isArray(parsed.items)) {
-              items = parsed.items;
-              languages = parsed.languages || [];
-            } else if (typeof parsed === 'object' && !Array.isArray(parsed)) {
-              // Single locale json
-              const langMatch = path.basename(p).replace(/\.json$/i, '');
-              languages = [langMatch || 'en'];
-              items = Object.entries(parsed).map(([key, val]) => ({
-                key,
-                [langMatch || 'en']: String(val),
-              }));
-            }
-          } catch (e: any) {
-            return { error: `Failed to parse JSON at ${args.filePath}: ${e.message}` };
+        const file = readWorkspaceFile(args.filePath);
+        if ('error' in file) return file;
+        try {
+          const parsed = JSON.parse(file.content);
+          if (parsed.format === 'jsonlink' && Array.isArray(parsed.items)) {
+            items = parsed.items;
+            languages = parsed.languages || [];
+          } else if (typeof parsed === 'object' && !Array.isArray(parsed)) {
+            // Single locale file, flat or nested
+            const lang = path.basename(args.filePath).replace(/\.json$/i, '') || 'en';
+            languages = [lang];
+            items = Object.entries(flattenObject(parsed)).map(([key, value]) => ({ key, [lang]: value }));
           }
-        } else {
-          return { error: `File not found: ${args.filePath}` };
+        } catch (e: any) {
+          return { error: `Failed to parse JSON at ${args.filePath}: ${e.message}` };
         }
       }
 
@@ -392,9 +404,10 @@ export function handleToolCall(name: string, args: any): any {
 
       let usedKeys: string[] | undefined;
       if (typeof args.scanDir === 'string' && args.scanDir.trim()) {
-        const cwd = path.resolve(process.cwd());
-        const resolvedScanDir = path.resolve(cwd, args.scanDir.trim());
-        if (resolvedScanDir !== cwd && !resolvedScanDir.startsWith(cwd + path.sep)) {
+        const root = resolveWorkspaceRoot();
+        const requested = path.resolve(root, args.scanDir.trim());
+        const resolvedScanDir = fs.existsSync(requested) ? fs.realpathSync(requested) : requested;
+        if (resolvedScanDir !== root && !resolvedScanDir.startsWith(root + path.sep)) {
           return { error: 'Access denied: scanDir must remain within the workspace root.' };
         }
         if (fs.existsSync(resolvedScanDir)) {
@@ -429,16 +442,9 @@ export function handleToolCall(name: string, args: any): any {
       let raw = args.content || '';
       const fileExt = args.filePath ? path.extname(args.filePath).toLowerCase() : '';
       if (args.filePath) {
-        if (!isSafeFilePath(args.filePath)) {
-          return { error: `Access denied: only translation files (${ALLOWED_FILE_EXTENSIONS.join(', ')}) inside the workspace can be accessed.` };
-        }
-        const root = fs.realpathSync(process.env.JSONLINK_WORKSPACE || process.cwd());
-        const p = path.resolve(root, args.filePath);
-        if (fs.existsSync(p)) {
-          raw = fs.readFileSync(p, 'utf8');
-        } else {
-          return { error: `File not found: ${args.filePath}` };
-        }
+        const file = readWorkspaceFile(args.filePath);
+        if ('error' in file) return file;
+        raw = file.content;
       }
 
       const tryParseJsonFormat = () => {
@@ -499,8 +505,7 @@ export function handleToolCall(name: string, args: any): any {
 
       // 1. Android strings.xml
       if (raw.includes('<resources') || raw.includes('<string name=')) {
-        const units = scanXmlUnits(raw, 'string', 'name');
-        const items = units.map(u => ({ key: u.key, value: u.body.trim() }));
+        const items = parseAndroidResources(raw);
         return {
           type: 'android-xml',
           totalKeys: items.length,
@@ -614,13 +619,17 @@ export function handleToolCall(name: string, args: any): any {
   }
 }
 
-const isMain =
-  typeof process !== 'undefined' &&
-  Array.isArray(process.argv) &&
-  Boolean(process.argv[1]) &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+/** npx starts the server through a symlink in node_modules/.bin, so compare real paths. */
+function isMainModule(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
-if (isMain) {
+if (isMainModule()) {
   // Setup JSON-RPC over stdio
   const rl = readline.createInterface({
     input: process.stdin,
@@ -647,7 +656,7 @@ if (isMain) {
             },
             serverInfo: {
               name: 'json-link-mcp',
-              version: '1.0.0',
+              version: SERVER_VERSION,
               description: 'Model Context Protocol server for JSON Link i18n & Myanmar translation tools',
             },
           },

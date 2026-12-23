@@ -816,6 +816,7 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
   const API_BASE = ${safeApiBase};
   let languages = [];
   let records = [];
+  let removedLanguages = [];
   let isDirty = false;
   let currentFilter = "all";
 
@@ -837,6 +838,9 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
         records = data.records || [];
         renderTable();
         updateStats();
+        if (data.invalidFiles && data.invalidFiles.length) {
+          document.getElementById("statusMsg").innerText = "Not loaded, invalid JSON: " + data.invalidFiles.join(", ");
+        }
       }
     } catch (err) {
       document.getElementById("statusMsg").innerText = "Error loading locales: " + err.message;
@@ -990,6 +994,7 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
   window.deleteLanguage = function(lang) {
     if (confirm("Delete language \\"" + lang.toUpperCase() + "\\" and its file?")) {
       languages = languages.filter(function(l) { return l !== lang; });
+      if (!removedLanguages.includes(lang)) removedLanguages.push(lang);
       records.forEach(function(r) { delete r[lang]; });
       markDirty();
       renderTable();
@@ -1022,10 +1027,18 @@ export function getDashboardHtml(baseRoute: string, localesDirName: string): str
       const res = await fetch(API_BASE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ records: records, languages: languages })
+        body: JSON.stringify({
+          records: records,
+          languages: languages,
+          removedLanguages: removedLanguages.filter(function(l) { return !languages.includes(l); })
+        })
       });
       const result = await res.json();
-      if (result.success) {
+      if (result.success && result.skippedFiles && result.skippedFiles.length) {
+        alert("Not saved, invalid JSON on disk: " + result.skippedFiles.join(", "));
+        text.innerText = "Save to Disk";
+      } else if (result.success) {
+        removedLanguages = [];
         isDirty = false;
         btn.classList.remove("dirty");
         btn.classList.add("saved");

@@ -8,11 +8,66 @@ import { AddLanguageDialog } from '@/components/AddLanguageDialog';
 import { ExitConfirmDialog } from '@/components/ExitConfirmDialog';
 import { CommandPalette, CommandItem } from '@/components/CommandPalette';
 import { ConfirmDialog, ConfirmDialogConfig } from '@/components/ConfirmDialog';
-import { PwaInstallButton } from '@/components/PwaInstallButton';
-import { GithubIcon } from '@/components/GithubIcon';
 import { decodeSharePayload, isPayloadEncrypted, ShareProjectData } from '@/lib/shareUrl';
 import type { LegalTab } from '@/components/LegalPage';
 import type { DiffResult } from '@/components/DiffMergeModal';
+import { useCollabSession } from '@/hooks/useCollabSession';
+import { CollabPeerUser, generateRandomPeerProfile } from '@/lib/collabMeta';
+import {
+  storeDirectoryHandle,
+  getStoredDirectoryHandle,
+  clearStoredDirectoryHandle,
+  verifyDirectoryPermission,
+  readTranslationsFromDirectory,
+  writeTranslationsToDirectory,
+} from '@/lib/fileSystem';
+import { upsertMemoryEntry, upsertMemoryEntries } from '@/lib/translationMemory';
+import { applyDocumentSeo } from '@/seo/applyDocumentSeo';
+import { runLocalizationLinter } from '@/lib/linter';
+import { isEffectivelyMissing } from '@/lib/variables';
+import { mergeItemSubset } from '@/lib/parser';
+import { generatePseudoLocaleRecords } from '@/lib/pseudoloc';
+import {
+  loadLocalDraft,
+  loadLocalDraftAsync,
+  pickNewerDraft,
+  saveLocalDraft,
+  clearLocalDraft,
+  recordRecentProject,
+} from '@/lib/project';
+import { useHistory } from '@/hooks/useHistory';
+import {
+  Moon,
+  Sun,
+  Sparkles,
+  Upload,
+  Download,
+  FileSpreadsheet,
+  Plus,
+  AlertCircle,
+  Globe,
+  FolderSync,
+  Brain,
+  Copy,
+  Sliders,
+  CheckCircle2,
+  Undo2,
+  Redo2,
+  Save,
+  Replace,
+  Activity,
+  BookOpen,
+  FlaskConical,
+  Info,
+  X,
+  Lightbulb,
+  Clock,
+  Keyboard,
+} from 'lucide-react';
+import { getDevBase, isDevServerMode } from '@/lib/devMode';
+import { importLocaleFiles } from '@/lib/importFiles';
+import { useDevDiskSync } from '@/hooks/useDevDiskSync';
+import { WorkspaceHeader } from '@/components/workspace/WorkspaceHeader';
 
 // Code-split secondary pages
 const DocsPage = lazy(() => import('@/components/DocsPage').then(m => ({ default: m.DocsPage })));
@@ -43,115 +98,6 @@ const LiveCollabModal = lazy(() => import('@/components/LiveCollabModal').then(m
 const CollabPinDialog = lazy(() => import('@/components/CollabPinDialog').then(m => ({ default: m.CollabPinDialog })));
 const RecentProjectsModal = lazy(() => import('@/components/RecentProjectsModal').then(m => ({ default: m.RecentProjectsModal })));
 const ShortcutsModal = lazy(() => import('@/components/ShortcutsModal').then(m => ({ default: m.ShortcutsModal })));
-import { useCollabSession } from '@/hooks/useCollabSession';
-import {
-  CollabPeerUser,
-  generateRandomPeerProfile,
-} from '@/lib/collabMeta';
-import {
-  storeDirectoryHandle,
-  getStoredDirectoryHandle,
-  clearStoredDirectoryHandle,
-  verifyDirectoryPermission,
-  readTranslationsFromDirectory,
-  writeTranslationsToDirectory,
-} from '@/lib/fileSystem';
-import { upsertMemoryEntry, upsertMemoryEntries } from '@/lib/translationMemory';
-import { Logo } from '@/components/Logo';
-import { applyDocumentSeo } from '@/seo/applyDocumentSeo';
-import { onSameTabLinkClick } from '@/lib/sameTabLink';
-import { CollabHeaderControl } from '@/components/CollabHeaderControl';
-import { runLocalizationLinter } from '@/lib/linter';
-import { isEffectivelyMissing } from '@/lib/variables';
-import {
-  parseJsonFileWithReport,
-  collectKeyCollisions,
-  KeyCollisionEntry,
-  parseSpreadsheet,
-  parseAndroidXml,
-  parseIosStrings,
-  parseYamlFileWithReport,
-  parseArbFile,
-  parseXliffFile,
-  parsePoFile,
-  mergeTranslations,
-  localePathFromFile,
-  mergeItemSubset,
-} from '@/lib/parser';
-import { generatePseudoLocaleRecords } from '@/lib/pseudoloc';
-import {
-  loadLocalDraft,
-  loadLocalDraftAsync,
-  pickNewerDraft,
-  saveLocalDraft,
-  clearLocalDraft,
-  parseProjectFile,
-  isProjectFileEncrypted,
-  recordRecentProject,
-} from '@/lib/project';
-import { useHistory } from '@/hooks/useHistory';
-import {
-  Moon,
-  Sun,
-  Sparkles,
-  Upload,
-  Download,
-  FileSpreadsheet,
-  Plus,
-  AlertCircle,
-  Key,
-  Globe,
-  FolderSync,
-  Brain,
-  Copy,
-  Sliders,
-  CheckCircle2,
-  Undo2,
-  Redo2,
-  Save,
-  Pencil,
-  Replace,
-  Activity,
-  BookOpen,
-  FlaskConical,
-  Info,
-  ArrowLeft,
-  X,
-  Lightbulb,
-  Star,
-  Clock,
-  Keyboard,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
-
-const GITHUB_URL = 'https://github.com/pyaephyomaungdev/json-link';
-
-// Helper to get dev base route (e.g. /__jsonlink) when running via Vite dev plugin
-function getDevBase(): string {
-  if (typeof window === 'undefined') return '';
-  const devConfig = (window as any).__JSONLINK_DEV_MODE__;
-  if (devConfig?.route) return devConfig.route.replace(/\/+$/, '');
-  if (window.location.pathname.startsWith('/__jsonlink')) return '/__jsonlink';
-  return '';
-}
-
-function translationTablesMatch(
-  a: TranslationItem[],
-  b: TranslationItem[],
-  languages: string[]
-): boolean {
-  if (a.length !== b.length) return false;
-  const other = new Map(b.map(item => [item.key, item]));
-  for (const item of a) {
-    const match = other.get(item.key);
-    if (!match) return false;
-    if ((item.description || '') !== (match.description || '')) return false;
-    for (const lang of languages) {
-      if ((item[lang] ?? '') !== (match[lang] ?? '')) return false;
-    }
-  }
-  return true;
-}
 
 function serializeTranslationSnapshot(items: TranslationItem[], languages: string[]): string {
   return JSON.stringify({
@@ -205,10 +151,7 @@ export function App() {
   const projectNameInputRef = useRef<HTMLInputElement>(null);
   const folderSnapshotRef = useRef<string>('');
 
-  const isDevMode = typeof window !== 'undefined' && Boolean(
-    (window as any).__JSONLINK_DEV_MODE__ ||
-    window.location.pathname.startsWith('/__jsonlink')
-  );
+  const isDevMode = isDevServerMode();
 
   // Reconcile localStorage + IndexedDB by updatedAt even when a sync LS draft loaded first
   useEffect(() => {
@@ -237,14 +180,10 @@ export function App() {
     };
   }, [initialDraft, isDevMode, setItemsWithoutHistory]);
 
-  const [isDevDiskDirty, setIsDevDiskDirty] = useState(false);
-  const [isSavingToDevDisk, setIsSavingToDevDisk] = useState(false);
-  const isInitialDevLoadRef = useRef(true);
-
   // Workspace active status (tracks whether user has entered an empty sheet or loaded data)
   const [isWorkspaceActive, setIsWorkspaceActive] = useState<boolean>(() => {
     try {
-      if (typeof window !== 'undefined' && ((window as any).__JSONLINK_DEV_MODE__ || window.location.pathname.startsWith('/__jsonlink'))) {
+      if (typeof window !== 'undefined' && (isDevServerMode())) {
         return true;
       }
       if (initialDraft && Array.isArray(initialDraft.items) && initialDraft.items.length > 0) {
@@ -266,132 +205,22 @@ export function App() {
     } catch {}
   }, [isWorkspaceActive]);
 
-  // Dev mode: load disk locales, but keep a newer/different browser draft instead of clobbering it
-  useEffect(() => {
-    if (!isDevMode) return;
-    setIsWorkspaceActive(true);
-
-    const devConfig = (window as any).__JSONLINK_DEV_MODE__;
-    const apiBase = devConfig?.apiBase || `${window.location.pathname.replace(/\/$/, '')}/api/locales`;
-    let cancelled = false;
-
-    Promise.all([
-      loadLocalDraftAsync().catch(() => null),
-      fetch(apiBase)
-        .then(res => res.json())
-        .catch(err => {
-          console.error('Failed to load locales from Vite dev server:', err);
-          return null;
-        }),
-    ]).then(([draft, data]) => {
-      if (cancelled || !data?.success) return;
-
-      const diskLanguages: string[] =
-        Array.isArray(data.languages) && data.languages.length > 0 ? data.languages : [];
-      const loadedItems: TranslationItem[] = Array.isArray(data.records)
-        ? data.records.map((r: any) => {
-            const item: TranslationItem = {
-              key: r.key,
-              status: 'approved',
-            };
-            for (const l of diskLanguages) {
-              item[l] = r[l] ?? '';
-            }
-            return item;
-          })
-        : [];
-
-      const draftItems = draft && Array.isArray(draft.items) ? draft.items : [];
-      const compareLangs =
-        diskLanguages.length > 0 ? diskLanguages : (draft?.languages ?? []);
-      const keepDraft =
-        draftItems.length > 0 &&
-        loadedItems.length > 0 &&
-        !translationTablesMatch(draftItems, loadedItems, compareLangs);
-
-      if (keepDraft && draft) {
-        setItemsWithoutHistory(draftItems);
-        if (Array.isArray(draft.languages) && draft.languages.length > 0) {
-          setLanguages(draft.languages);
-        } else if (diskLanguages.length > 0) {
-          setLanguages(diskLanguages);
-        }
-        if (draft.name) {
-          setProjectName(draft.name);
-        }
-        setGithubSyncConfig(draft.githubSync);
-        setIsDevDiskDirty(true);
-      } else {
-        if (diskLanguages.length > 0) {
-          setLanguages(diskLanguages);
-        }
-        setItemsWithoutHistory(loadedItems);
-        if (data.localesDir) {
-          setProjectName(data.localesDir);
-        }
-        setIsDevDiskDirty(false);
-      }
-
-      setTimeout(() => {
-        isInitialDevLoadRef.current = false;
-      }, 300);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isDevMode, setItemsWithoutHistory]);
-
-  // Track dev mode unsaved changes to disk
-  useEffect(() => {
-    if (isDevMode && !isInitialDevLoadRef.current && items.length > 0) {
-      setIsDevDiskDirty(true);
-    }
-  }, [items, languages, isDevMode]);
-
-  const handleSaveToDevDisk = useCallback(async () => {
-    if (!isDevMode) return;
-    setIsSavingToDevDisk(true);
-    try {
-      const devConfig = (window as any).__JSONLINK_DEV_MODE__;
-      const apiBase = devConfig?.apiBase || `${window.location.pathname.replace(/\/$/, '')}/api/locales`;
-
-      const records = items.map(item => {
-        const rec: Record<string, string> = { key: item.key };
-        for (const lang of languages) {
-          rec[lang] = item[lang] ?? '';
-        }
-        return rec;
-      });
-
-      const res = await fetch(apiBase, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ records, languages }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setIsDevDiskDirty(false);
-      }
-    } catch (err) {
-      console.error('Error saving to dev disk:', err);
-    } finally {
-      setIsSavingToDevDisk(false);
-    }
-  }, [isDevMode, items, languages]);
-
-  // Dev mode: Cmd+S / Ctrl+S saves directly to disk
-  useEffect(() => {
-    if (!isDevMode) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleSaveToDevDisk();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isDevMode, handleSaveToDevDisk]);
+  const {
+    isDevDiskDirty,
+    isSavingToDevDisk,
+    devDiskError,
+    dismissDevDiskError,
+    handleSaveToDevDisk,
+  } = useDevDiskSync({
+    isDevMode,
+    items,
+    languages,
+    setItemsWithoutHistory,
+    setLanguages,
+    setProjectName,
+    setGithubSyncConfig,
+    setIsWorkspaceActive,
+  });
 
   // Flag to guard against saving back state during Discard & Exit sequence
   const isExitingRef = useRef<boolean>(false);
@@ -1277,12 +1106,6 @@ export function App() {
   // Direct file drop handler on hero area
   const handleDirectFiles = async (fileList: FileList | File[]) => {
     isExitingRef.current = false;
-    let incomingItems: TranslationItem[] = [];
-    let incomingLanguages: string[] = [];
-    const parsedJsonSources: Array<{
-      name: string;
-      sourcesByLang: Record<string, Record<string, KeyCollisionEntry[]>>;
-    }> = [];
 
     try {
       if (fileList.length > 0) {
@@ -1293,181 +1116,17 @@ export function App() {
         }
       }
 
-      for (let i = 0; i < fileList.length; i++) {
-        const file = fileList[i];
-        const ext = file.name.split('.').pop()?.toLowerCase();
-
-        if (ext === 'jsonlink') {
-          const text = await file.text();
-          if (isProjectFileEncrypted(text)) {
-            setPendingEncryptedFile({ name: file.name, content: text });
-            setIsUnlockDialogOpen(true);
-            return;
-          }
-          try {
-            const project = parseProjectFile(text);
-            if (project.items && project.items.length > 0) {
-              if (incomingItems.length === 0) {
-                incomingItems = project.items;
-                incomingLanguages = project.languages || ['en', 'my'];
-                if (project.name) setProjectName(project.name);
-                setGithubSyncConfig(project.githubSync);
-                continue;
-              } else {
-                for (const l of (project.languages || [])) {
-                  if (!incomingLanguages.includes(l)) incomingLanguages.push(l);
-                }
-                const existingMap = new Map(incomingItems.map(it => [it.key, it]));
-                for (const projItem of project.items) {
-                  if (existingMap.has(projItem.key)) {
-                    const existing = existingMap.get(projItem.key)!;
-                    Object.assign(existing, projItem);
-                  } else {
-                    incomingItems.push({ ...projItem });
-                    existingMap.set(projItem.key, projItem);
-                  }
-                }
-                continue;
-              }
-            }
-          } catch { }
-          const parsed = parseJsonFileWithReport(text, file.name);
-          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
-          incomingItems = res.items;
-          incomingLanguages = res.languages;
-        } else if (ext === 'json') {
-          const text = await file.text();
-          if (isProjectFileEncrypted(text)) {
-            setPendingEncryptedFile({ name: file.name, content: text });
-            setIsUnlockDialogOpen(true);
-            return;
-          }
-          if (text.includes('"format"') && text.includes('"jsonlink"')) {
-            try {
-              const project = parseProjectFile(text);
-              if (project.items && project.items.length > 0) {
-                if (incomingItems.length === 0) {
-                  incomingItems = project.items;
-                  incomingLanguages = project.languages || ['en', 'my'];
-                  if (project.name) setProjectName(project.name);
-                  setGithubSyncConfig(project.githubSync);
-                  continue;
-                } else {
-                  for (const l of (project.languages || [])) {
-                    if (!incomingLanguages.includes(l)) incomingLanguages.push(l);
-                  }
-                  const existingMap = new Map(incomingItems.map(it => [it.key, it]));
-                  for (const projItem of project.items) {
-                    if (existingMap.has(projItem.key)) {
-                      const existing = existingMap.get(projItem.key)!;
-                      Object.assign(existing, projItem);
-                    } else {
-                      incomingItems.push({ ...projItem });
-                      existingMap.set(projItem.key, projItem);
-                    }
-                  }
-                  continue;
-                }
-              }
-            } catch { }
-          }
-          const parsed = parseJsonFileWithReport(text, file.name);
-          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
-          incomingItems = res.items;
-          incomingLanguages = res.languages;
-        } else if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
-          const buffer = await file.arrayBuffer();
-          const parsed = await parseSpreadsheet(buffer);
-          if (incomingItems.length === 0) {
-            incomingItems = parsed.items;
-            incomingLanguages = parsed.languages;
-          } else {
-            for (const l of parsed.languages) {
-              if (!incomingLanguages.includes(l)) incomingLanguages.push(l);
-            }
-            const existingMap = new Map(incomingItems.map(it => [it.key, it]));
-            for (const item of parsed.items) {
-              if (!existingMap.has(item.key)) {
-                incomingItems.push({ ...item });
-                existingMap.set(item.key, item);
-              } else {
-                const target = existingMap.get(item.key)!;
-                for (const l of parsed.languages) {
-                  if (item[l] !== undefined && item[l] !== '') {
-                    target[l] = item[l];
-                  }
-                }
-                if (item.description && !target.description) {
-                  target.description = item.description;
-                }
-              }
-            }
-          }
-        } else if (ext === 'xml') {
-          const text = await file.text();
-          const parsed = parseAndroidXml(text, localePathFromFile(file));
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
-          incomingItems = res.items;
-          incomingLanguages = res.languages;
-        } else if (ext === 'strings') {
-          const text = await file.text();
-          const parsed = parseIosStrings(text, localePathFromFile(file));
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
-          incomingItems = res.items;
-          incomingLanguages = res.languages;
-        } else if (ext === 'yaml' || ext === 'yml') {
-          const text = await file.text();
-          const parsed = parseYamlFileWithReport(text, file.name);
-          parsedJsonSources.push({ name: file.name, sourcesByLang: parsed.sourcesByLang });
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed.data);
-          incomingItems = res.items;
-          incomingLanguages = res.languages;
-        } else if (ext === 'arb') {
-          const text = await file.text();
-          const parsed = parseArbFile(text, file.name);
-          if (incomingItems.length === 0) {
-            incomingItems = parsed.items;
-            incomingLanguages = parsed.languages;
-          } else {
-            for (const l of parsed.languages) {
-              if (!incomingLanguages.includes(l)) incomingLanguages.push(l);
-            }
-            const existingMap = new Map(incomingItems.map(it => [it.key, it]));
-            for (const item of parsed.items) {
-              if (!existingMap.has(item.key)) {
-                incomingItems.push({ ...item });
-                existingMap.set(item.key, item);
-              } else {
-                const target = existingMap.get(item.key)!;
-                for (const l of parsed.languages) {
-                  if (item[l] !== undefined && item[l] !== '') {
-                    target[l] = item[l];
-                  }
-                }
-                if (item.description && !target.description) {
-                  target.description = item.description;
-                }
-              }
-            }
-          }
-        } else if (ext === 'xlf' || ext === 'xliff') {
-          const text = await file.text();
-          const parsed = parseXliffFile(text, file.name);
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
-          incomingItems = res.items;
-          incomingLanguages = res.languages;
-        } else if (ext === 'po' || ext === 'pot') {
-          const text = await file.text();
-          const parsed = parsePoFile(text, file.name);
-          const res = mergeTranslations(incomingItems, incomingLanguages, parsed);
-          incomingItems = res.items;
-          incomingLanguages = res.languages;
-        }
+      const imported = await importLocaleFiles(fileList);
+      if (imported.kind === 'encrypted') {
+        setPendingEncryptedFile({ name: imported.name, content: imported.content });
+        setIsUnlockDialogOpen(true);
+        return;
       }
-
-      const keyCollisions = collectKeyCollisions(parsedJsonSources);
+      const { items: incomingItems, languages: incomingLanguages, keyCollisions, project } = imported;
+      if (project) {
+        if (project.name) setProjectName(project.name);
+        setGithubSyncConfig(project.githubSync);
+      }
 
       if (items.length === 0 && keyCollisions.length === 0) {
         // Direct initial load
@@ -2254,231 +1913,37 @@ export function App() {
   return (
     <div className={`h-screen w-full max-w-full flex flex-col overflow-hidden bg-background text-foreground ${isDark ? 'dark' : ''}`}>
       {/* Top MS Excel Ribbon Header: Edge-to-edge */}
-      <header className="border-b border-border bg-card px-3 sm:px-4 h-12 flex items-center justify-between shrink-0 select-none w-full max-w-full">
-        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-          <button
-            onClick={handleLogoClick}
-            className="flex items-center gap-2 cursor-pointer hover:opacity-85 transition-opacity text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md shrink-0"
-            title={(!isDevMode && (items.length > 0 || isWorkspaceActive)) ? "Return to Landing (with Save prompt)" : "JSON Link"}
-          >
-            <Logo size="md" showText={false} className="sm:hidden" />
-            <Logo size="md" showText={true} className="hidden sm:flex" />
-          </button>
-
-          {/* Back to Home button: Only on regular web, NOT in devtool */}
-          {!isDevMode && (items.length > 0 || isWorkspaceActive) && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleLogoClick}
-              className="gap-1 text-xs text-muted-foreground hover:text-foreground cursor-pointer h-7 px-1.5 sm:px-2 shrink-0"
-              title="Close current project and return to landing page"
-            >
-              <ArrowLeft className="size-3.5" />
-              <span className="hidden sm:inline font-medium">Home</span>
-            </Button>
-          )}
-
-          {isDevMode && (
-            <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 text-xs font-mono font-bold select-none shrink-0">
-              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Dev HMR</span>
-            </div>
-          )}
-
-          {/* Editable Project Name or Subtitle */}
-          {(items.length > 0 || isWorkspaceActive) ? (
-            <div className="flex items-center gap-1 min-w-0 pl-1.5 sm:pl-2.5 border-l border-border">
-              {isEditingProjectName ? (
-                <input
-                  ref={projectNameInputRef}
-                  type="text"
-                  value={projectName}
-                  onChange={e => setProjectName(e.target.value)}
-                  onBlur={() => setIsEditingProjectName(false)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' || e.key === 'Escape') {
-                      setIsEditingProjectName(false);
-                    }
-                  }}
-                  className="h-6 px-1.5 sm:px-2 text-xs font-semibold bg-background border border-primary rounded outline-none focus-visible:ring-2 focus-visible:ring-ring w-20 sm:w-36 md:w-44 text-foreground shadow-sm shrink-0"
-                />
-              ) : (
-                <button
-                  onClick={() => {
-                    setIsEditingProjectName(true);
-                    setTimeout(() => projectNameInputRef.current?.focus(), 0);
-                  }}
-                  className="group flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted/80 text-xs font-semibold text-foreground transition-colors cursor-pointer min-w-0"
-                  title="Click to rename project"
-                >
-                  <span className="truncate max-w-[70px] sm:max-w-[150px] md:max-w-[200px]">{projectName}</span>
-                  <Pencil className="size-3 text-muted-foreground opacity-40 group-hover:opacity-100 transition-opacity shrink-0" />
-                </button>
-              )}
-              {githubSyncConfig?.repo && (
-                <button
-                  type="button"
-                  onClick={() => setIsGitHubSyncOpen(true)}
-                  className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-muted/70 hover:bg-muted border border-border text-[11px] font-mono text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0 max-w-[220px]"
-                  title={`Linked GitHub repo: ${githubSyncConfig.repo}${githubSyncConfig.branch ? ` (${githubSyncConfig.branch})` : ''} — Click to open GitHub Sync`}
-                >
-                  <GithubIcon className="size-3 shrink-0" />
-                  <span className="truncate">{githubSyncConfig.repo}</span>
-                  {githubSyncConfig.branch && (
-                    <span className="text-primary/80 shrink-0">• {githubSyncConfig.branch}</span>
-                  )}
-                </button>
-              )}
-            </div>
-          ) : (
-            <span className="text-xs text-muted-foreground hidden lg:inline">
-              — Private In-Browser Translation Workspace
-            </span>
-          )}
-
-          {/* Header Stats Badges — xl+ only to guarantee breathing room for QA Suite and controls */}
-          {totalKeys > 0 && (
-            <div className="hidden xl:flex items-center gap-2 ml-2 pl-2.5 border-l border-border text-xs text-muted-foreground min-w-0">
-              <span className="flex items-center gap-1 font-medium text-foreground whitespace-nowrap shrink-0">
-                <Key className="size-3 text-primary shrink-0" /> {totalKeys.toLocaleString()} keys
-              </span>
-              <span className="shrink-0">•</span>
-              <button
-                onClick={() => setIsAddLanguageOpen(true)}
-                className="flex items-center gap-1 min-w-0 hover:text-foreground hover:bg-muted/70 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
-                title={`Languages: ${languages.join(', ')} — click to add or manage`}
-              >
-                <Globe className="size-3 text-emerald-600 shrink-0" />
-                <span className="whitespace-nowrap truncate max-w-[120px] xl:max-w-[200px]">
-                  {languages.slice(0, 3).map(l => l.toUpperCase()).join(', ')}
-                  {languages.length > 3 ? ` +${languages.length - 3}` : ''}
-                </span>
-                <Plus className="size-2.5 ml-0.5 text-muted-foreground shrink-0" />
-              </button>
-              {totalMissing > 0 ? (
-                <>
-                  <span>•</span>
-                  <button
-                    onClick={() => setActiveFilter(activeFilter === 'missing' ? 'all' : 'missing')}
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer font-medium transition-colors ${activeFilter === 'missing'
-                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500/30'
-                      : 'text-amber-600 dark:text-amber-400 hover:bg-amber-500/10'
-                      }`}
-                    title={activeFilter === 'missing' ? 'Showing missing keys only. Click to show all.' : 'Click to filter missing translations'}
-                  >
-                    <AlertCircle className="size-3 shrink-0" />
-                    <span>{totalMissing} missing</span>
-                    {activeFilter === 'missing' && <span className="text-xs bg-amber-500/20 px-1 rounded">Filtered</span>}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span>•</span>
-                  <span className="flex items-center gap-1 text-emerald-600 font-medium">
-                    <CheckCircle2 className="size-3 shrink-0" /> 100% translated
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        <nav aria-label="Header Actions" className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {(items.length > 0 || isWorkspaceActive) && (
-            <div className="flex items-center border-r border-border pr-1 sm:pr-1.5 mr-0.5">
-              <CollabHeaderControl
-                isCollabConnected={Boolean(collabSession)}
-                collabPeerCount={collabPeers.length + 1}
-                onOpenCollab={() => setIsCollabModalOpen(true)}
-                localPeerProfile={localPeerProfile}
-                collabPeers={collabPeers}
-                followingPeerName={followingPeerName}
-                onFollowPeer={setFollowingPeerName}
-                onJumpToPeerCell={handleJumpToPeerCell}
-              />
-            </div>
-          )}
-
-          {/* Install App: Only shown on landing page, hidden in spreadsheet view */}
-          {items.length === 0 && !isWorkspaceActive && (
-            <div className="hidden md:block">
-              <PwaInstallButton />
-            </div>
-          )}
-
-          {items.length === 0 && !isWorkspaceActive && (
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-7 px-2 sm:px-2.5 text-xs gap-1.5 cursor-pointer border-border hover:bg-accent/80 hover:border-primary/40 text-foreground transition-all shadow-2xs shrink-0"
-            >
-              <a
-                href={`${getDevBase()}/docs`}
-                onClick={(e) => onSameTabLinkClick(e, openDocs)}
-                title="User Guide & Documentation"
-              >
-                <BookOpen className="size-3.5" />
-                <span className="hidden md:inline font-medium">Docs</span>
-              </a>
-            </Button>
-          )}
-
-          <Button
-            asChild
-            variant="ghost"
-            size="sm"
-            className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0"
-          >
-            <a
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Star JSON Link on GitHub"
-              aria-label="Star JSON Link on GitHub"
-            >
-              <GithubIcon className="size-3.5 shrink-0" />
-              <span className="hidden sm:inline font-medium text-xs">Star</span>
-              <Star className="size-3 text-muted-foreground shrink-0" />
-            </a>
-          </Button>
-
-          {/* Recent Projects History button */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setIsRecentProjectsOpen(true)}
-            className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0"
-            title="Recent Projects History"
-          >
-            <Clock className="size-3.5" />
-            <span className="hidden xl:inline font-medium">Recent</span>
-          </Button>
-
-          {/* Keyboard Shortcuts button */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setIsShortcutsOpen(true)}
-            className="h-7 px-1.5 sm:px-2 text-xs gap-1 cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0"
-            title="Keyboard Shortcuts (?)"
-          >
-            <Keyboard className="size-3.5" />
-            <span className="hidden xl:inline font-medium">Shortcuts</span>
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={toggleTheme}
-            className="size-7 rounded cursor-pointer"
-            title={isDark ? 'Light Mode' : 'Dark Mode'}
-          >
-            {isDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-          </Button>
-        </nav>
-      </header>
+      <WorkspaceHeader
+        activeFilter={activeFilter}
+        collabPeers={collabPeers}
+        collabSession={collabSession}
+        followingPeerName={followingPeerName}
+        githubSyncConfig={githubSyncConfig}
+        handleJumpToPeerCell={handleJumpToPeerCell}
+        handleLogoClick={handleLogoClick}
+        isDark={isDark}
+        isDevMode={isDevMode}
+        isEditingProjectName={isEditingProjectName}
+        isWorkspaceActive={isWorkspaceActive}
+        items={items}
+        languages={languages}
+        localPeerProfile={localPeerProfile}
+        openDocs={openDocs}
+        projectName={projectName}
+        projectNameInputRef={projectNameInputRef}
+        setActiveFilter={setActiveFilter}
+        setFollowingPeerName={setFollowingPeerName}
+        setIsAddLanguageOpen={setIsAddLanguageOpen}
+        setIsCollabModalOpen={setIsCollabModalOpen}
+        setIsEditingProjectName={setIsEditingProjectName}
+        setIsGitHubSyncOpen={setIsGitHubSyncOpen}
+        setIsRecentProjectsOpen={setIsRecentProjectsOpen}
+        setIsShortcutsOpen={setIsShortcutsOpen}
+        setProjectName={setProjectName}
+        toggleTheme={toggleTheme}
+        totalKeys={totalKeys}
+        totalMissing={totalMissing}
+      />
 
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {isSyncing
@@ -2561,6 +2026,23 @@ export function App() {
             isDevDiskDirty={isDevDiskDirty}
             isSavingToDevDisk={isSavingToDevDisk}
           />
+
+          {devDiskError && (
+            <div
+              role="alert"
+              className="shrink-0 bg-destructive/10 border-b border-destructive/30 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 text-xs text-foreground"
+            >
+              <span>{devDiskError}</span>
+              <button
+                type="button"
+                onClick={dismissDevDiskError}
+                className="p-1 text-muted-foreground hover:text-foreground rounded cursor-pointer"
+                aria-label="Dismiss disk error"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* First-Open Coaching Tip (one-time dismissible banner) */}
           {!isCoachingDismissed && items.length > 0 && (

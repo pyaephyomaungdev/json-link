@@ -42,7 +42,6 @@ export function useCollabSession({
   const prevItemsRef = useRef<TranslationItem[]>(items);
   const prevLanguagesRef = useRef<string[]>(languages);
   const prevProjectNameRef = useRef<string | undefined>(projectName);
-  const isRemoteCollabUpdateRef = useRef<boolean>(false);
 
   const collabModuleRef = useRef<typeof import('@/lib/collaboration') | null>(null);
   const collabSessionRef = useRef<CollabSession | null>(null);
@@ -271,16 +270,12 @@ export function useCollabSession({
 
         if (remoteItems.length > 0 || session.yKeys.length > 0) {
           onConnectionEstablished();
-          isRemoteCollabUpdateRef.current = true;
           prevItemsRef.current = remoteItems;
           onRemoteItemsChange(remoteItems);
           if (remoteLangs.length > 0) {
             prevLanguagesRef.current = remoteLangs;
             onRemoteLanguagesChange(remoteLangs);
           }
-          setTimeout(() => {
-            isRemoteCollabUpdateRef.current = false;
-          }, 100);
         }
       };
 
@@ -378,13 +373,9 @@ export function useCollabSession({
       return;
     }
 
-    if (isRemoteCollabUpdateRef.current) {
-      prevItemsRef.current = items;
-      prevLanguagesRef.current = languages;
-      prevProjectNameRef.current = projectName;
-      return;
-    }
-
+    // Remote updates store the exact arrays they render in these refs, so anything that
+    // differs here is a local edit.
+    const base = { items: prevItemsRef.current, languages: prevLanguagesRef.current };
     const itemsChanged = prevItemsRef.current !== items;
     const languagesChanged = prevLanguagesRef.current !== languages;
     const projectNameChanged = projectName !== undefined && prevProjectNameRef.current !== projectName;
@@ -396,7 +387,13 @@ export function useCollabSession({
     }
 
     if (itemsChanged || languagesChanged) {
-      collabModuleRef.current?.applyLocalChangeToYDoc(collabSession.ydoc, items, languages, 'local');
+      collabModuleRef.current?.applyLocalChangeToYDoc(
+        collabSession.ydoc,
+        items,
+        languages,
+        'local',
+        base
+      );
     }
     if (projectNameChanged && projectName) {
       collabModuleRef.current?.applyProjectNameToYDoc(collabSession.ydoc, projectName, 'local');

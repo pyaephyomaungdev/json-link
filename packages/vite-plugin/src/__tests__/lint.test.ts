@@ -63,9 +63,23 @@ describe('Localization Linter (jsonlink lint)', () => {
       const unicodeText = 'မင်္ဂလာပါ';
       expect(isZawgyiDetected(unicodeText)).toBe(false);
     });
+
+    it('does not flag everyday Unicode words', () => {
+      for (const word of ['နေရာ', 'ကျန်းမာရေး', 'ကြိုဆိုပါသည်', 'ဖြေကြားပါ', 'သိမ်းပါ']) {
+        expect(isZawgyiDetected(word), word).toBe(false);
+      }
+    });
   });
 
   describe('runLint execution', () => {
+    it('reports a locale file with a JSON syntax error', () => {
+      fs.writeFileSync(path.join(localesDir, 'en.json'), '{"a":"A"}');
+      fs.writeFileSync(path.join(localesDir, 'my.json'), '{"a":"A",}');
+      const result = runLint(path.dirname(localesDir), localesDir);
+      expect(result.success).toBe(false);
+      expect(result.issues[0]).toMatchObject({ type: 'invalid_json', language: 'my' });
+    });
+
     it('passes when all keys and placeholders are synchronized', () => {
       fs.writeFileSync(
         path.join(localesDir, 'en.json'),

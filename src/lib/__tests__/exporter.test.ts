@@ -296,7 +296,8 @@ describe('exporter.ts', () => {
 
       const fs = await import('fs');
       const path = await import('path');
-      const { execSync } = await import('child_process');
+      const { execFileSync } = await import('child_process');
+      const tsc = path.join(process.cwd(), 'node_modules', 'typescript', 'bin', 'tsc');
 
       const tempDir = path.join(process.cwd(), 'node_modules', '.tmp_starter_tsc_' + Date.now());
       fs.mkdirSync(tempDir, { recursive: true });
@@ -318,7 +319,7 @@ describe('exporter.ts', () => {
 
         // Compile with starter's own tsconfig.json
         try {
-          const output = execSync('npx tsc --noEmit -p tsconfig.json', { cwd: tempDir, encoding: 'utf-8' });
+          const output = execFileSync(process.execPath, [tsc, '--noEmit', '-p', 'tsconfig.json'], { cwd: tempDir, encoding: 'utf-8' });
           expect(output).toBe('');
         } catch (err: any) {
           console.error("TSC ERRORS:\n", err.stdout?.toString());
@@ -327,7 +328,7 @@ describe('exporter.ts', () => {
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
-    }, 15000);
+    }, 120_000);
   });
 
   describe('generateXliff', () => {

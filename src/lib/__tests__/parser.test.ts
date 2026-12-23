@@ -23,6 +23,7 @@ import {
   localePathFromFile,
   translationItemsToLangMap,
 } from '../parser';
+import { generateAndroidXml, objectToYaml } from '../exporter';
 import { TranslationItem } from '@/types';
 
 describe('parser.ts', () => {
@@ -502,6 +503,77 @@ describe('parser.ts', () => {
       const res = parseAndroidXml(xml, 'android/app/src/main/res/values-fr/strings.xml');
       expect(res.fr?.hello).toBe('Bonjour');
       expect(res.strings).toBeUndefined();
+    });
+  });
+
+  describe('Android plurals and arrays', () => {
+    const xml = `<resources>
+  <!-- <string name="old">Old</string> -->
+  <string name="blank"/>
+  <string name="html"><![CDATA[<b>Hi</b> & bye]]></string>
+  <string name="quote">It\\u2019s &#169; \\@me</string>
+  <plurals name="items"><item quantity="other">%d items</item><item quantity="one">%d item</item></plurals>
+  <string-array name="days"><item>Mon</item><item>Tue</item></string-array>
+</resources>`;
+
+    it('imports every item', () => {
+      expect(parseAndroidXml(xml, 'values/strings.xml').en).toEqual({
+        blank: '',
+        html: '<b>Hi</b> & bye',
+        quote: 'It’s © @me',
+        'items[other]': '%d items',
+        'items[one]': '%d item',
+        'days[0]': 'Mon',
+        'days[1]': 'Tue',
+      });
+    });
+
+    it('exports them as plurals and string-array again', () => {
+      const data = parseAndroidXml(xml, 'values/strings.xml').en;
+      const items = Object.entries(data).map(([key, en]) => ({
+        key,
+        en,
+        my: key === 'items[other]' ? '%d ခု' : '',
+      }));
+      const en = generateAndroidXml(items, 'en');
+      expect(en).toContain('<plurals name="items">');
+      expect(en).toContain('<string-array name="days">');
+      expect(parseAndroidXml(en, 'values/strings.xml').en).toEqual(data);
+
+      const my = generateAndroidXml(items, 'my');
+      expect(my).toContain('<item quantity="other">%d ခု</item>');
+      expect(my).not.toContain('quantity="one"');
+      expect(my).not.toContain('string-array');
+    });
+  });
+
+  describe('YAML documents', () => {
+    it('reads comments, escapes, folded text and lists', () => {
+      const yaml = 'a: Hello # note\nb: "x\\ny"\nc: >-\n  one\n  two\nd:\n  - p\n  - q\ne: no\nf: 1.10\n';
+      expect(parseYamlFile(yaml, 'en.yml').en).toEqual({
+        a: 'Hello',
+        b: 'x\ny',
+        c: 'one two',
+        d: '["p","q"]',
+        e: 'no',
+        f: '1.10',
+      });
+    });
+
+    it('names the file when the YAML is invalid', () => {
+      expect(() => parseYamlFile('a: "open', 'en.yml')).toThrow(/Invalid YAML in en\.yml/);
+    });
+
+    it('round-trips awkward strings through objectToYaml', () => {
+      const values = [
+        '', ' lead', 'trail ', '- dash', '%d items', '*star', '&amp', '!bang', '? q', 'a: b', 'a #b',
+        'yes', 'null', '1.10', 'C:\\dir', '"q" \\n', 'line\n\nline', ' x\ny', 'x\n', 'tab\there', 'x\r\ny', 'မင်္ဂလာပါ', "it's",
+      ];
+      const data = Object.fromEntries(values.map((value, i) => [`k${i}`, value]));
+      const nested = { 'odd: key': 'v', group: data };
+      const parsed = parseYamlFile(objectToYaml(nested), 'en.yml').en;
+      expect(parsed['odd: key']).toBe('v');
+      values.forEach((value, i) => expect(parsed[`group.k${i}`]).toBe(value));
     });
   });
 

@@ -14,7 +14,7 @@ All contributors are expected to adhere to our [Code of Conduct](CODE_OF_CONDUCT
 
 ### Prerequisites
 
-- **Node.js**: `v20.x` or later (tested on Node 22+).
+- **Node.js**: `v22.22.2` or later (`nvm use` picks it up from `.nvmrc`).
 - **Package Manager**: `npm` (v10+).
 
 ### Development Setup
@@ -54,21 +54,26 @@ All contributors are expected to adhere to our [Code of Conduct](CODE_OF_CONDUCT
 
 ## Quality Assurance & Verification Standards
 
-Before submitting a Pull Request, verify that your changes pass all quality checks:
+Before submitting a Pull Request, run the same checks as CI:
 
 ```bash
-# 1. Run ultra-fast linting (oxlint)
-npm run lint
-
-# 2. Strict TypeScript typechecking
-npm run typecheck
-
-# 3. Unit test suite (Vitest)
-npm run test
-
-# 4. Production build verification
-npm run build
+npm run verify && npm run build
 ```
+
+### Shared modules
+
+`@jsonlink/mcp` and `@jsonlink/vite-plugin` have no runtime dependencies, so they carry generated copies of a few files from `src/lib/` (Zawgyi detection, placeholder parsing, Android XML). Edit the file in `src/lib/`, then run:
+
+```bash
+npm run sync:shared
+```
+
+A test fails when the copies are out of date.
+
+### Releasing the npm packages
+
+1. Bump `version` in `mcp/package.json` or `packages/*/package.json` and merge to `main`.
+2. Publish a GitHub release. The **Publish npm packages** workflow publishes every version that is not on npm yet. It needs an `NPM_TOKEN` repository secret.
 
 > [!NOTE]
 > All Pull Requests must maintain **0 lint warnings**, **0 TypeScript errors**, and **100% test pass rate**.

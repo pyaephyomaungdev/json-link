@@ -13,6 +13,7 @@ import {
   getPeerInitials,
   getNextAvailablePeerColor,
   COLLAB_PALETTE,
+  parseSignalingUrls,
 } from '../collaboration';
 import { TranslationItem } from '@/types';
 
@@ -100,6 +101,69 @@ describe('collaboration module', () => {
     const extractedA = extractItemsFromYDoc(docA);
     expect(extractedA.languages).toContain('ja');
     expect(extractedA.items[0].ja).toBe('ログイン');
+  });
+
+  describe('concurrent edits', () => {
+    const languages = ['en', 'my', 'th'];
+    const start: TranslationItem[] = [
+      { key: 'a', en: 'A', my: '', th: '' },
+      { key: 'b', en: 'B', my: '', th: '' },
+    ];
+    const setup = () => {
+      const docA = new Y.Doc();
+      const docB = new Y.Doc();
+      applyLocalChangeToYDoc(docA, start, languages);
+      Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
+      const exchange = () => {
+        const [a, b] = [Y.encodeStateAsUpdate(docA), Y.encodeStateAsUpdate(docB)];
+        Y.applyUpdate(docA, b);
+        Y.applyUpdate(docB, a);
+        const result = extractItemsFromYDoc(docA);
+        expect(extractItemsFromYDoc(docB)).toEqual(result);
+        return result;
+      };
+      return { docA, docB, exchange };
+    };
+
+    it('keeps both edits when peers change different languages of one row', () => {
+      const { docA, docB, exchange } = setup();
+      applyLocalChangeToYDoc(docA, [{ ...start[0], my: 'from A' }, start[1]], languages);
+      applyLocalChangeToYDoc(docB, [{ ...start[0], th: 'from B' }, start[1]], languages);
+      expect(exchange().items[0]).toMatchObject({ en: 'A', my: 'from A', th: 'from B' });
+    });
+
+    it('does not revert a remote edit that the local state has not rendered yet', () => {
+      const { docA, docB, exchange } = setup();
+      applyLocalChangeToYDoc(docB, [{ ...start[0], my: 'remote' }, { key: 'c', en: 'C' }, start[1]], languages);
+      exchange();
+      // A still edits the state it had before B's update arrived.
+      const next = [{ ...start[0], th: 'local' }];
+      applyLocalChangeToYDoc(docA, next, languages, 'local', { items: start, languages });
+      const { items } = exchange();
+      expect(items.map(i => i.key)).toEqual(['a', 'c']);
+      expect(items[0]).toMatchObject({ my: 'remote', th: 'local' });
+    });
+
+    it('shows a key once when both peers add it', () => {
+      const { docA, docB, exchange } = setup();
+      applyLocalChangeToYDoc(docA, [...start, { key: 'n', en: 'N' }], languages);
+      applyLocalChangeToYDoc(docB, [...start, { key: 'n', my: 'နံ' }], languages);
+      const { items } = exchange();
+      expect(items.filter(i => i.key === 'n')).toEqual([
+        { key: 'n', description: '', en: 'N', my: 'နံ', th: '' },
+      ]);
+    });
+  });
+
+  it('round-trips maxLength and contextUrl and clears removed values', () => {
+    const doc = new Y.Doc();
+    const row = { key: 'k', en: 'Hi', maxLength: 10, contextUrl: 'https://example.com/f' };
+    applyLocalChangeToYDoc(doc, [row], ['en']);
+    expect(extractItemsFromYDoc(doc).items[0]).toEqual({ ...row, description: '' });
+
+    const next = [{ key: 'k', en: '' }];
+    applyLocalChangeToYDoc(doc, next, ['en'], 'local', { items: [row], languages: ['en'] });
+    expect(extractItemsFromYDoc(doc).items[0]).toEqual({ key: 'k', description: '', en: '' });
   });
 
   it('correctly handles row deletion synchronization', () => {
@@ -210,6 +274,14 @@ describe('collaboration module', () => {
     // Clean up
     saveStoredTurnServers([]);
     expect(getStoredTurnServers()).toHaveLength(0);
+  });
+
+  it('parses configured signaling servers and drops anything that is not a WebSocket URL', () => {
+    expect(parseSignalingUrls(undefined)).toEqual([]);
+    expect(parseSignalingUrls(' wss://a.dev , https://b.dev,,ws://localhost:1 ')).toEqual([
+      'wss://a.dev',
+      'ws://localhost:1',
+    ]);
   });
 
   describe('syncYArray', () => {

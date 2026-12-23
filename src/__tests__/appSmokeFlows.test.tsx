@@ -40,12 +40,12 @@ describe('App E2E Smoke Flows', () => {
   it('renders /docs and /changelog routes cleanly and toggles dark mode', async () => {
     window.history.replaceState(null, '', '/docs');
     const { unmount } = render(<App />);
-    expect(await screen.findByRole('heading', { level: 1 }, { timeout: 4000 })).not.toBeNull();
+    expect(await screen.findByRole('heading', { level: 1 })).not.toBeNull();
     unmount();
 
     window.history.replaceState(null, '', '/changelog');
     render(<App />);
-    expect(await screen.findByRole('heading', { level: 1, name: /Changelog/i }, { timeout: 4000 })).not.toBeNull();
+    expect(await screen.findByRole('heading', { level: 1, name: /Changelog/i })).not.toBeNull();
 
     const themeBtn = screen.getAllByRole('button', { name: /(Light|Dark) Mode/i })[0];
     const hadDark = document.documentElement.classList.contains('dark');

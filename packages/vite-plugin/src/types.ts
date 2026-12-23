@@ -18,8 +18,9 @@ export interface JsonLinkPluginOptions {
   indent?: number;
 
   /**
-   * Whether to support nested JSON objects (e.g. { auth: { title: "..." } })
-   * @default false
+   * Force every locale file to nested objects (`true`) or flat dotted keys (`false`) on save.
+   * Leave unset to keep the structure each file already has.
+   * @default undefined
    */
   nested?: boolean;
 }
@@ -34,10 +35,14 @@ export interface LocalesDataResponse {
   localesDir: string;
   languages: string[];
   records: TranslationRecord[];
+  /** Locale files that are not valid JSON objects and were left out. */
+  invalidFiles?: string[];
   error?: string;
 }
 
 export interface SaveLocalesRequest {
   records: TranslationRecord[];
   languages?: string[];
+  /** Languages the user deleted. Only these files are removed from disk. */
+  removedLanguages?: string[];
 }

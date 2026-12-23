@@ -1,3 +1,4 @@
+// Generated from src/lib/myanmarFont.ts by `npm run sync:shared`. Do not edit.
 /**
  * Myanmar Font Utilities: Unicode ⇄ Zawgyi Detection & Conversion.
  * Powered by standardized Rabbit algorithm (MIT License, Saturngod & Myanmar Open Source Community).

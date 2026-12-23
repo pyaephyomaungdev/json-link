@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, development ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -43,6 +43,9 @@ jobs:
       - name: Build application & subpackages
         run: |
           npm run build
+          npm run plugin:build
           npm run mcp:build
-          npx tsc -p packages/vite-plugin/tsconfig.json --noEmit
           npm run create:build
+
+      - name: Install and run the packed packages
+        run: bash scripts/smoke-packages.sh

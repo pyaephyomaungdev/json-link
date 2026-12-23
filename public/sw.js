@@ -1,4 +1,6 @@
-const CACHE_NAME = 'json-link-v1.1.0-csp';
+// Bump on every caching change: activate() deletes every cache with another name.
+// v2 also purges OAuth callback pages (which embed an access token) cached by older workers.
+const CACHE_NAME = 'json-link-v2';
 
 const PRECACHE_URLS = [
   './',
@@ -11,6 +13,15 @@ const PRECACHE_URLS = [
   './icon-512.svg',
   './apple-touch-icon.png',
 ];
+
+function isCacheable(response) {
+  if (!response || response.status !== 200 || response.type !== 'basic') return false;
+  return !/\bno-store\b/i.test(response.headers.get('Cache-Control') || '');
+}
+
+async function matchAppShell() {
+  return (await caches.match('./index.html')) || (await caches.match('./')) || Response.error();
+}
 
 // Install event: Pre-cache shell assets and skip waiting immediately
 self.addEventListener('install', event => {
@@ -35,12 +46,18 @@ self.addEventListener('activate', event => {
 });
 
 // Fetch event: Network-first for navigation requests to ensure fresh deployments;
-// Stale-while-revalidate for local static assets; network-first for external APIs
+// Stale-while-revalidate for local static assets; /api/ and cross-origin requests are never intercepted
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
 
-  // Skip non-GET requests or external API calls (e.g. OpenRouter)
-  if (event.request.method !== 'GET' || url.origin.includes('openrouter.ai')) {
+  // Only same-origin GET requests are cacheable. Everything under /api/ stays on the
+  // network: the GitHub OAuth callback page contains an access token.
+  if (
+    event.request.method !== 'GET' ||
+    url.origin !== self.location.origin ||
+    url.pathname === '/api' ||
+    url.pathname.startsWith('/api/')
+  ) {
     return;
   }
 
@@ -50,7 +67,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       fetch(event.request)
         .then(networkResponse => {
-          if (networkResponse && networkResponse.status === 200) {
+          if (isCacheable(networkResponse)) {
             const responseToCache = networkResponse.clone();
             caches.open(CACHE_NAME).then(cache => {
               cache.put(event.request, responseToCache);
@@ -59,7 +76,7 @@ self.addEventListener('fetch', event => {
           return networkResponse;
         })
         .catch(() => {
-          return caches.match('./index.html') || caches.match('./');
+          return matchAppShell();
         })
     );
     return;
@@ -70,7 +87,7 @@ self.addEventListener('fetch', event => {
       if (cachedResponse) {
         // Fetch in background to update cache (stale-while-revalidate for assets)
         fetch(event.request).then(networkResponse => {
-          if (networkResponse && networkResponse.status === 200) {
+          if (isCacheable(networkResponse)) {
             caches.open(CACHE_NAME).then(cache => {
               cache.put(event.request, networkResponse);
             });
@@ -83,7 +100,7 @@ self.addEventListener('fetch', event => {
 
       // Not in cache: fetch from network and cache
       return fetch(event.request).then(networkResponse => {
-        if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
+        if (!isCacheable(networkResponse)) {
           return networkResponse;
         }
 
@@ -93,10 +110,6 @@ self.addEventListener('fetch', event => {
         });
 
         return networkResponse;
-      }).catch(() => {
-        if (event.request.mode === 'navigate') {
-          return caches.match('./index.html') || caches.match('./');
-        }
       });
     })
   );

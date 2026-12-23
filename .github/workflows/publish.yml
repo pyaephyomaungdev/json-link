@@ -1,0 +1,57 @@
+name: Publish npm packages
+
+# Publishes every package whose version is not on npm yet. Bump the version in
+# mcp/ or packages/*/package.json, merge to main, then publish a GitHub release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # npm provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+
+      - name: Verify
+        run: npm run verify
+
+      - name: Build packages
+        run: |
+          npm run build
+          npm run plugin:build
+          npm run mcp:build
+          npm run create:build
+
+      - name: Install and run the packed packages
+        run: bash scripts/smoke-packages.sh
+
+      - name: Publish new versions
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for dir in mcp packages/vite-plugin packages/create-jsonlink; do
+            name=$(node -p "require('./$dir/package.json').name")
+            version=$(node -p "require('./$dir/package.json').version")
+            if [ -n "$(npm view "$name@$version" version 2>/dev/null)" ]; then
+              echo "$name@$version is already published"
+            else
+              (cd "$dir" && npm publish --provenance --access public)
+            fi
+          done

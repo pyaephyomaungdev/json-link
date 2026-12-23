@@ -10,6 +10,8 @@
     <a href="#quickstart">Quickstart</a>
     ·
     <a href="#why-json-link">Why JSON Link?</a>
+    ·
+    <a href="README.my.md">မြန်မာ</a>
   </p>
 
   <p>
@@ -301,9 +303,7 @@ npm install
 npm run dev
 
 # Run quality checks (Linter, Typecheck, Test suite)
-npm run lint
-npm run typecheck
-npm test
+npm run verify
 
 # Build all packages (Web app, Vite Plugin, MCP Server, Starter CLI)
 npm run build
@@ -314,90 +314,25 @@ npm run create:build
 
 ---
 
+### Self-hosted signaling relay
+
+Live collaboration connects peers through public y-webrtc relays by default. To use your own, deploy the Cloudflare Worker and build the app with its address:
+
+```bash
+npx wrangler deploy --config workers/wrangler.jsonc
+```
+
+```bash
+VITE_SIGNALING_URLS=wss://jsonlink-signaling.<your-subdomain>.workers.dev npm run build
+```
+
+Set `ALLOWED_ORIGINS` in `workers/wrangler.jsonc` to limit which sites can use the relay.
+
+---
+
 ## <a id="changelog"></a><img src=".github/assets/icons/file-text.svg" width="22" height="22" align="absmiddle" /> Changelog
 
-All notable changes to **JSON Link** are documented here and tracked in [CHANGELOG.md](CHANGELOG.md). The project adheres to [Semantic Versioning](https://semver.org/).
-
-<details open>
-<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.3] - 2026-12-17 — GitHub OAuth, Per-Project Sync, Multi-Provider AI, Max Length &amp; Key Scanner</strong> (Latest Release)</summary>
-
-#### Added
-* **Stateless GitHub OAuth Sign-In & Repository Picker**: 1-click GitHub OAuth popup flow via Cloudflare Pages Functions (`/api/github/status`, `/api/github/auth`, `/api/github/callback`) with `HttpOnly; SameSite=Lax; Secure` state cookies, CSP-safe external callback script, `repo` / `public_repo` scope toggle, searchable Repository Picker, and preserved PAT fallback.
-* **Per-Project GitHub Sync Connections**: Non-secret `githubSync` metadata (`repo`, `branch`, `targetFolder`, `targetFormat`, `lastSyncedAt`) persisted in `.jsonlink` files, local drafts, and Recent Projects, plus a **Saved Project Connections** quick-switcher, workspace header linked-repo pill, **Pre-PR Changes Preview** diff counts, remote newer-commit warnings with **Re-Pull & Merge** into `DiffMergeModal`, and **Only include Approved keys** PR filtering.
-* **Multi-Provider AI Translation**: Support for OpenRouter, Google Gemini OpenAI-compatible API, local Ollama (`http://localhost:11434/v1`), and custom OpenAI-compatible endpoints in `AiTranslateModal`.
-* **Per-Key Character Limits (`maxLength`) & Visual Context Links (`contextUrl`)**: Optional max-character limit and Figma/screenshot `contextUrl` in `AddKeyDialog` and `SpreadsheetTable` row actions, inline character-count badges, clickable context links, and `max-length` warnings in the QA Linter.
-* **1-Click Translation Memory Auto-Fill**: **Auto-Fill Missing** in `TranslationMemoryModal` to populate empty cells from exact TM matches with zero AI cost.
-* **Source Code Key Scanner (`jsonlink lint --scan`), CI Template (`init --ci`) & MCP Parity**: `--scan <srcDir>` flag in `@jsonlink/vite-plugin` CLI and `scanDir` + `maxLength` support in `@jsonlink/mcp` `lint_translations`, plus `init --ci` to scaffold `.github/workflows/jsonlink-lint.yml`.
-
-#### Fixed
-* **Local Ollama CSP & Export Metadata**: Allowed `http://localhost:*` and `http://127.0.0.1:*` in `public/_headers` `connect-src` for local AI providers, and preserved `githubSync` metadata when exporting `.jsonlink` files from Save, Exit, and Share modals.
-
-</details>
-
-<details>
-<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.2.2] - 2026-12-07 — XLIFF &amp; GNU gettext, CRDT Array Diffing, ICU Engine, Performance &amp; Security Hardening</strong> (Click to expand)</summary>
-
-#### Added
-* **XLIFF 1.2 & 2.0 Bidirectional Support**: Complete parser and generator for `.xlf` and `.xliff` translation formats, preserving translation unit IDs, sources, targets, and developer comments for professional CAT tools.
-* **GNU gettext PO / POT Support with Developer Key Round-Tripping**: Comprehensive parser (`parsePoFile`) and generator (`generatePo`) supporting multi-line strings, escaped sequences, and preserving developer keys via `#: ${item.key}` reference comments.
-* **Non-Destructive CRDT Positional Array Diffing (`syncYArray`)**: Replaced full array recreation (`delete(0, len)`) with targeted O(N) common prefix/suffix positional diffing across Yjs `yKeys` and `yLanguages` arrays, eliminating race conditions and duplicate keys during concurrent live collaboration.
-* **ICU MessageFormat Plural `#` Token Support**: Balanced brace detection and tokenization for nested `#` number substitution placeholders inside ICU `plural` and `selectordinal` expressions. Added QA linter verification flagging when target translations drop `#`.
-* **Visual ICU Message Builder Modal**: Interactive builder dialog accessible from cell context menus, enabling visual creation of plural and select branches with live preview and parameter inputs.
-* **Keyboard Shortcuts Modal (`⌘/` / `Ctrl+/`)**: Quick reference dialog cataloging all navigation, editing, formatting, and file synchronization shortcuts.
-* **IndexedDB Non-Extractable CryptoKey Vault (v2)**: High-security storage for OpenRouter API keys and GitHub PATs using device-local Web Crypto `AES-GCM` keys persisted in IndexedDB, completely removing dependence on origin seeds.
-* **Monotonic Draft Timestamp Reconciliation (`pickNewerDraft`)**: Smart reconciliation between IndexedDB and localStorage based on `updatedAt` timestamps, preventing stale draft restoration upon storage quota limits.
-* **Self-Hosted Zero-Telemetry WebFonts**: Integrated self-hosted `IBM Plex Sans` and `Noto Sans Myanmar` WOFF2 fonts with `font-display: swap`, removing Google Fonts CDN network calls.
-* **MCP Server Format Parity (@jsonlink/mcp)**: Added `.xlf`, `.xliff`, `.po`, and `.pot` file extensions to `ALLOWED_FILE_EXTENSIONS`, with native parsing in `read_translations` and export formats `'xliff'` and `'gettext-po'` in `export_bundle`.
-
-#### Changed
-* **Initial Bundle Code-Splitting**: Converted `LandingPage` to a lazy-loaded dynamic import in `src/App.tsx`, reducing primary JavaScript bundle size from 609 kB to 577 kB.
-* **Figma-Grade Follow Camera Tracking**: Smooth follow banner, Esc exit, manual scroll break, and peer disconnect handling in live collaboration follow mode.
-* **Consolidated Toolbar Quality Tools**: Streamlined navigation header by integrating Quality Scorecard and Linter badges into the unified Tools dropdown.
-* Test suite expanded to 71+ test files and 600+ passing tests (100% Vitest pass rate, 0 oxlint warnings).
-
-</details>
-
-<details>
-<summary><strong><img src=".github/assets/icons/zap.svg" width="18" height="18" align="absmiddle" /> [1.1.0] - 2026-09-19 — WebRTC Live Collaboration, DOM Virtualization & E2EE</strong> (Click to expand)</summary>
-
-#### Added
-* **Serverless WebRTC Live Collaboration**: Instant multi-user co-authoring powered by Yjs Conflict-Free Replicated Data Types (CRDT) and direct WebRTC DataChannels (`useCollabSession`), using lightweight signaling relays for initial connection negotiation.
-* **Optional End-to-End Room Encryption (E2EE)**: Client-side AES-GCM 256-bit encryption derived via PBKDF2-SHA256 (100,000 iterations) from optional room passwords. Open rooms remain unencrypted for frictionless sharing.
-* **Segmented Room Identifiers**: Human-friendly 3-4-3 segmented room format (`yfq-khjt-efn`) with canonical hyphenated room codes and smart alphanumeric normalization.
-* **Live Peer Awareness & Follow Mode**: Deterministic 12-color avatar palette, peer initials badges, real-time active cell cursor markers, and one-click Follow Mode viewport synchronization.
-* **Figma-Style Live Multiplayer Cursors**: Fluid real-time peer pointer tracking (~33fps over WebRTC DataChannels) with colored SVG pointers, name badges, and native sticky header z-index layering.
-* **Project Name Metadata Synchronization**: Multi-user real-time synchronization of project names across all active peers via Yjs metadata.
-* **Multi-Stage Collab Dialog**: Redesigned `CollabPinDialog` with 3 dedicated modal screens (PIN Input, Connecting with spinner, and Authentication Failed with auto-focus "Try Again").
-* **Spreadsheet DOM Virtualization (`useVirtualRows`)**: Zero-dependency windowing hook rendering 5,000+ keys with sub-500 active DOM elements at 60fps.
-* **Bounded AI Translation Batching**: Added `chunkArray` (size 25) and bounded concurrency in OpenRouter translation engine to eliminate token limit overflows.
-
-#### Fixed
-* **False-Alarm PIN Error**: Resolved stale error persistence when opening collaboration links without keys.
-* **Premature Workspace Activation**: Gated guest workspace activation until remote translation items or peers are verified, preventing empty grid states on join.
-* **Host Session Protection**: Host nodes now emit `{ type: 'auth-rejected' }` signaling messages instead of dropping sessions when receiving undecryptable guest packets.
-* **Modal Focus Ring Elimination**: Removed Chromium default white focus ring on dialog containers via `outline-none focus:outline-none ring-0`.
-* **Fail-Closed Security**: Prevented unencrypted plaintext GitHub token storage when encryption fails.
-* **Accessibility Remediation**: Resolved 100+ a11y lint warnings across table divider handles, keyboard handlers, and modal form attributes.
-
-#### Changed
-* Test suite expanded to 60 test files and 456 passing tests (100% Vitest pass rate).
-* Complete zero-warning codebase compliance across 155 files with 128 oxlint rules.
-
-</details>
-
-<details>
-<summary><strong><img src=".github/assets/icons/box.svg" width="18" height="18" align="absmiddle" /> [1.0.0] - 2026-09-01 — Initial Public Release</strong> (Click to expand)</summary>
-
-* Initial public release of JSON Link.
-* Zero-backend spreadsheet studio with edge-to-edge grid and keyboard navigation.
-* Two-way disk synchronization via File System Access API with instant Vite HMR.
-* AST Tokenizer with ICU MessageFormat, Mustache, and Printf variable protection.
-* Rabbit Zawgyi ⇄ Unicode transcoding engine.
-* Model Context Protocol (MCP) server for Cursor, Claude Desktop, and Antigravity.
-* Multi-platform export (Web JSON, Flutter ARB, iOS Strings, Android XML, TypeScript, Excel, CSV, YAML).
-* Client-side zero-knowledge encrypted URL fragment sharing (`#share=...`).
-
-</details>
+See [CHANGELOG.md](CHANGELOG.md) or the [changelog page](https://json-link.pages.dev/changelog).
 
 ---
 

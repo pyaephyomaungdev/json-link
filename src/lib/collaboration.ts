@@ -22,6 +22,14 @@ export interface CollabSession {
   isEstablished?: boolean;
 }
 
+/**
+ * Rooms are versioned by document layout. v2 stores one entry per cell; clients that still
+ * run the older one-object-per-row layout must not join, or both sides would lose data.
+ */
+function toRoomName(cleanRoomId: string): string {
+  return `jsonlink-collab-v2-${cleanRoomId}`;
+}
+
 /** Compacts a collaborative Yjs document state and triggers GC cleanup */
 export function compactCollabSession(session: CollabSession): Uint8Array {
   session.ydoc.gc = true;
@@ -36,7 +44,7 @@ const activeSessions = new Map<string, CollabSession>();
  */
 export function getActiveCollabSession(roomId: string): CollabSession | undefined {
   const cleanRoomId = normalizeCollabRoomId(roomId);
-  const roomName = `jsonlink-collab-${cleanRoomId}`;
+  const roomName = toRoomName(cleanRoomId);
   return activeSessions.get(roomName);
 }
 
@@ -58,7 +66,7 @@ export function initCollabSession(
   }
 ): CollabSession {
   const cleanRoomId = normalizeCollabRoomId(roomId);
-  const roomName = `jsonlink-collab-${cleanRoomId}`;
+  const roomName = toRoomName(cleanRoomId);
 
   // If a session for this exact room is already active, reuse it to prevent "already exists" error
   const existing = activeSessions.get(roomName);
@@ -190,23 +198,7 @@ export function initCollabSession(
       yKeys.length === 0 &&
       yTranslations.size === 0
     ) {
-      ydoc.transact(() => {
-        const langs = options.initialLanguages || ['en', 'my'];
-        yLanguages.push(langs);
-
-        const keys: string[] = [];
-        for (const item of options.initialItems!) {
-          keys.push(item.key);
-          const cellData: Record<string, string> = {};
-          for (const [k, v] of Object.entries(item)) {
-            if (k !== 'key') {
-              cellData[k] = v || '';
-            }
-          }
-          yTranslations.set(item.key, cellData);
-        }
-        yKeys.push(keys);
-      });
+      applyLocalChangeToYDoc(ydoc, options.initialItems, options.initialLanguages || ['en', 'my']);
     }
 
     if (options?.initialProjectName && !yMeta.has('projectName')) {
@@ -244,6 +236,15 @@ export function initCollabSession(
   return session;
 }
 
+const CELL_SEPARATOR = '\u0000';
+
+/** Each cell is its own Y.Map entry, so peers editing different fields of a row never conflict. */
+function cellId(key: string, field: string): string {
+  return `${key}${CELL_SEPARATOR}${field}`;
+}
+
+const isEmptyCell = (value: unknown) => value === undefined || value === null || value === '';
+
 /**
  * Extracts TranslationItem[] and languages[] from a Yjs document
  */
@@ -251,28 +252,23 @@ export function extractItemsFromYDoc(ydoc: Y.Doc): {
   items: TranslationItem[];
   languages: string[];
 } {
-  const yTranslations = ydoc.getMap<any>('translations');
-  const yKeys = ydoc.getArray<string>('keys');
-  const yLanguages = ydoc.getArray<string>('languages');
-
-  const languages = Array.from(yLanguages.toArray());
-  const keys = Array.from(yKeys.toArray());
+  const cells = ydoc.getMap<any>('translations');
+  // Two peers can add the same key or language at the same time.
+  const languages = Array.from(new Set(ydoc.getArray<string>('languages').toArray()));
+  const keys = new Set(ydoc.getArray<string>('keys').toArray());
   const items: TranslationItem[] = [];
 
   for (const key of keys) {
-    const itemData = yTranslations.get(key) || {};
     const item: TranslationItem = {
       key,
-      description: itemData.description || '',
+      description: cells.get(cellId(key, 'description')) || '',
     };
-    if (itemData.status) {
-      item.status = itemData.status;
-    }
-    if (itemData.namespace) {
-      item.namespace = itemData.namespace;
+    for (const field of ['status', 'namespace', 'maxLength', 'contextUrl']) {
+      const value = cells.get(cellId(key, field));
+      if (!isEmptyCell(value)) item[field] = value;
     }
     for (const lang of languages) {
-      item[lang] = itemData[lang] || '';
+      item[lang] = cells.get(cellId(key, lang)) || '';
     }
     items.push(item);
   }
@@ -320,63 +316,86 @@ export function syncYArray(yArray: Y.Array<string>, next: string[]): void {
 }
 
 /**
- * Syncs local items change to Yjs doc
+ * Applies the difference between two lists to a Y.Array, leaving entries that only the
+ * document knows about (added by a peer in the meantime) in place.
+ */
+function mergeYArray(yArray: Y.Array<string>, base: string[], next: string[]): void {
+  const current = yArray.toArray();
+  const baseSet = new Set(base);
+  const nextSet = new Set(next);
+  const currentSet = new Set(current);
+  const target = next.filter(v => currentSet.has(v) || !baseSet.has(v));
+  const targetSet = new Set(target);
+
+  let previous: string | undefined;
+  for (const value of current) {
+    if (!nextSet.has(value) && !baseSet.has(value)) {
+      const at = previous === undefined ? 0 : target.indexOf(previous) + 1;
+      target.splice(at, 0, value);
+      targetSet.add(value);
+    }
+    if (targetSet.has(value)) previous = value;
+  }
+  syncYArray(yArray, target);
+}
+
+/**
+ * Writes local changes to the Yjs doc.
+ *
+ * `base` is the state the user was editing. Only cells that differ from it are written, so a
+ * peer's newer edit that has not been rendered here yet is not reverted. Without `base` the
+ * document is made to match `items` exactly.
  */
 export function applyLocalChangeToYDoc(
   ydoc: Y.Doc,
   items: TranslationItem[],
   languages: string[],
-  origin: any = 'local'
+  origin: any = 'local',
+  base?: { items: TranslationItem[]; languages: string[] }
 ) {
-  const yTranslations = ydoc.getMap<any>('translations');
+  const cells = ydoc.getMap<any>('translations');
   const yKeys = ydoc.getArray<string>('keys');
   const yLanguages = ydoc.getArray<string>('languages');
 
   ydoc.transact(() => {
-    // 1. Sync languages list non-destructively
-    syncYArray(yLanguages, languages);
-
-    // 2. Sync keys order non-destructively
-    const currentKeys = yKeys.toArray();
-    const newKeys = items.map(i => i.key);
-    syncYArray(yKeys, newKeys);
-
-    // 3. Remove deleted keys from map
-    const newKeySet = new Set(newKeys);
-    for (const key of currentKeys) {
-      if (!newKeySet.has(key)) {
-        yTranslations.delete(key);
+    const nextKeys = items.map(i => i.key);
+    const baseRows = base && new Map(base.items.map(i => [i.key, i]));
+    if (base && baseRows) {
+      if (base.languages !== languages) mergeYArray(yLanguages, base.languages, languages);
+      const baseKeys = base.items.map(i => i.key);
+      if (baseKeys.length !== nextKeys.length || baseKeys.some((key, i) => key !== nextKeys[i])) {
+        mergeYArray(yKeys, baseKeys, nextKeys);
       }
+    } else {
+      syncYArray(yLanguages, languages);
+      syncYArray(yKeys, nextKeys);
     }
 
-    // 4. Sync cell values and status without allocating for unchanged rows
+    // Drop the cells of deleted rows
+    const liveKeys = new Set(yKeys.toArray());
+    const deletedCells: string[] = [];
+    cells.forEach((_, id) => {
+      if (!liveKeys.has(id.slice(0, id.lastIndexOf(CELL_SEPARATOR)))) deletedCells.push(id);
+    });
+    deletedCells.forEach(id => cells.delete(id));
+
     for (const item of items) {
-      const hasExisting = yTranslations.has(item.key);
-      const existing = yTranslations.get(item.key) || {};
-      let changed = !hasExisting;
+      const baseRow = baseRows?.get(item.key);
+      if (baseRow === item) continue;
 
-      for (const [k, v] of Object.entries(item)) {
-        if (k !== 'key' && existing[k] !== (v || '')) {
-          changed = true;
-          break;
-        }
-      }
+      const fields = new Set([...Object.keys(item), ...Object.keys(baseRow ?? {})]);
+      fields.delete('key');
+      if (!baseRow) fields.add('status');
+      for (const field of fields) {
+        const value = item[field];
+        if (baseRow && (baseRow[field] ?? '') === (value ?? '')) continue;
 
-      if (!changed && existing.status && !item.status) {
-        changed = true;
-      }
-
-      if (changed) {
-        const updated: Record<string, string> = { ...existing };
-        for (const [k, v] of Object.entries(item)) {
-          if (k !== 'key' && existing[k] !== (v || '')) {
-            updated[k] = v || '';
-          }
+        const id = cellId(item.key, field);
+        if (isEmptyCell(value)) {
+          if (cells.has(id)) cells.delete(id);
+        } else if (cells.get(id) !== value) {
+          cells.set(id, value);
         }
-        if (existing.status && !item.status) {
-          delete updated.status;
-        }
-        yTranslations.set(item.key, updated);
       }
     }
   }, origin);

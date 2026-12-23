@@ -43,10 +43,10 @@ describe('ImportModal', () => {
     });
 
     // Test import mode toggle
-    const replaceModeBtn = screen.getByRole('button', { name: /Replace All Data/i });
+    const replaceModeBtn = await screen.findByRole('button', { name: /Replace All Data/i });
     fireEvent.click(replaceModeBtn);
 
-    const applyBtn = screen.getByRole('button', { name: /Apply Import/i });
+    const applyBtn = await screen.findByRole('button', { name: /Apply Import/i });
     fireEvent.click(applyBtn);
 
     expect(defaultProps.onImportComplete).toHaveBeenCalled();
@@ -116,7 +116,7 @@ msgstr "Bonjour"
       expect(screen.getByText('fr.po')).not.toBeNull();
     });
 
-    const applyBtn = screen.getByRole('button', { name: /Apply Import/i });
+    const applyBtn = await screen.findByRole('button', { name: /Apply Import/i });
     fireEvent.click(applyBtn);
 
     expect(defaultProps.onImportComplete).toHaveBeenCalled();

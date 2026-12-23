@@ -100,7 +100,7 @@ export function jsonLink(options: JsonLinkPluginOptions = {}): Plugin {
   const localesDir = options.localesDir || './src/locales';
   const route = (options.route || '/__jsonlink').replace(/\/$/, '');
   const indent = options.indent ?? 2;
-  const nested = options.nested ?? false;
+  const nested = options.nested;
 
   let rootDir = process.cwd();
 
@@ -128,6 +128,7 @@ export function jsonLink(options: JsonLinkPluginOptions = {}): Plugin {
               localesDir: path.relative(rootDir, resolvedLocalesDir),
               languages: data.languages,
               records: data.records,
+              invalidFiles: data.invalidFiles,
             };
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify(response));
@@ -184,23 +185,26 @@ export function jsonLink(options: JsonLinkPluginOptions = {}): Plugin {
               const records = Array.isArray(payload.records) ? payload.records : [];
               const languages = Array.isArray(payload.languages) ? payload.languages : null;
 
-              if (!languages || languages.some(l => !isValidLanguageCode(l))) {
+              const removedLanguages = Array.isArray(payload.removedLanguages) ? payload.removedLanguages : [];
+
+              if (!languages || [...languages, ...removedLanguages].some(l => !isValidLanguageCode(l))) {
                 res.statusCode = 400;
                 res.setHeader('Content-Type', 'application/json');
                 res.end(JSON.stringify({ success: false, error: 'Invalid languages payload' }));
                 return;
               }
 
-              const { updatedFiles } = writeLocalesToDisk(
+              const { updatedFiles, skippedFiles } = writeLocalesToDisk(
                 resolvedLocalesDir,
                 records,
                 languages,
                 nested,
-                indent
+                indent,
+                { removedLanguages }
               );
 
               res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ success: true, updatedFiles }));
+              res.end(JSON.stringify({ success: true, updatedFiles, skippedFiles }));
             } catch (err: any) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json');

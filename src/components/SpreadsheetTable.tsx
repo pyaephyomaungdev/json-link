@@ -1,51 +1,21 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React,{ useState, useRef, useEffect, useMemo } from 'react';
 import { TranslationItem, RowStatus } from '@/types';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogBody,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog';
-import { HorizontalScrollContainer } from '@/components/ui/horizontal-scroll-container';
-import {
-  Copy,
-  Check,
-  Trash2,
   Plus,
   KeyRound,
   FileUp,
-  MoreHorizontal,
-  ChevronDown,
   ChevronRight,
-  Download,
-  CopyCheck,
-  Eraser,
-  Layers,
-  Heart,
-  Pin,
-  PinOff,
   AlertTriangle,
   AlertCircle,
-  Sparkles,
   Pencil,
-  FileText,
-  Type,
-  X,
   Undo2,
   CheckCircle2,
   SearchX,
   RotateCcw,
-  ClipboardPaste,
-  ClipboardCopy,
   Globe,
   Eye,
-  Code2,
   ExternalLink,
 } from 'lucide-react';
 import { sanitizeContextUrl } from '@/lib/utils';
@@ -57,7 +27,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu';
-import { exportSingleLanguageJson, exportSingleLanguageArb } from '@/lib/exporter';
 import { tokenizeVariables, validateVariables, isEffectivelyMissing } from '@/lib/variables';
 import { detectZawgyiInItems, zawgyiToUnicode, unicodeToZawgyi, isZawgyi } from '@/lib/myanmarFont';
 import { isRtlLanguage } from '@/data/languages';
@@ -65,6 +34,17 @@ import { ZawgyiConvertModal, ZawgyiCandidateRow } from './ZawgyiConvertModal';
 import { IcuBuilderModal } from './IcuBuilderModal';
 import { CollabPeerUser, getPeerInitials } from '@/lib/collabMeta';
 import { useVirtualRows } from '@/hooks/useVirtualRows';
+import { ContextMenuState, EditingCell, SelectedCell } from '@/components/spreadsheet/types';
+import { FormulaBar } from '@/components/spreadsheet/FormulaBar';
+import { PeerCursors } from '@/components/spreadsheet/PeerCursors';
+import { CellContextMenu } from '@/components/spreadsheet/CellContextMenu';
+import { SheetStatusBar } from '@/components/spreadsheet/SheetStatusBar';
+import { RenameLanguageDialog } from '@/components/spreadsheet/RenameLanguageDialog';
+import { BulkActionsBar } from '@/components/spreadsheet/BulkActionsBar';
+import { MaxLengthDialog } from '@/components/spreadsheet/MaxLengthDialog';
+import { ContextLinkDialog } from '@/components/spreadsheet/ContextLinkDialog';
+import { SheetHeader } from '@/components/spreadsheet/SheetHeader';
+import { RowActionsCell } from '@/components/spreadsheet/RowActionsCell';
 
 interface SpreadsheetTableProps {
   items: TranslationItem[];
@@ -101,38 +81,6 @@ interface SpreadsheetTableProps {
   onPointerLeave?: () => void;
   onScrollPositionChange?: (scrollLeft: number, scrollTop: number) => void;
   ignoreExtraVariables?: boolean;
-}
-
-interface EditingCell {
-  key: string;
-  field: string; // 'key' or language code
-  value: string;
-}
-
-interface SelectedCell {
-  key: string;
-  field: string;
-  colIndex: number;
-  rowIndex: number;
-}
-
-interface ContextMenuState {
-  x: number;
-  y: number;
-  key: string;
-  field: string;
-  rowIndex: number;
-  colIndex: number;
-}
-
-// Convert column index to Excel column letters (0 -> A, 1 -> B, etc.)
-function getColumnLetter(colIndex: number): string {
-  let letter = '';
-  while (colIndex >= 0) {
-    letter = String.fromCharCode((colIndex % 26) + 65) + letter;
-    colIndex = Math.floor(colIndex / 26) - 1;
-  }
-  return letter;
 }
 
 const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
@@ -1164,99 +1112,17 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
       tabIndex={0}
     >
       {/* MS Excel Style Formula Bar (Cell Address & Content Inspector) with 100% Solid Background */}
-      <div className="flex items-center gap-2 px-3 py-1.5 bg-grid-header border-b border-border text-xs shrink-0 z-25">
-        {/* Name Box (e.g. A1, B12, or Key reference) */}
-        <div className="flex items-center gap-1 px-2 py-1 bg-background border border-border rounded font-mono text-xs font-semibold text-foreground min-w-[90px] text-center shadow-2xs">
-          <span>
-            {selectedCell
-              ? `${getColumnLetter(selectedCell.colIndex)}${selectedCell.rowIndex + 1}`
-              : 'A1'}
-          </span>
-          <span className="text-xs font-normal text-muted-foreground ml-1">
-            {selectedCell?.field ? `[${selectedCell.field}]` : ''}
-          </span>
-        </div>
-
-        {/* Formula 'fx' symbol */}
-        <span className="font-serif italic font-bold text-muted-foreground px-1 select-none text-sm">
-          fx
-        </span>
-
-        {/* Formula Bar Input (live cell viewer & editor) */}
-        <div className="flex-1 relative">
-          <input
-            ref={formulaInputRef}
-            type="text"
-            dir={selectedCell && isRtlLanguage(selectedCell.field) ? 'rtl' : 'ltr'}
-            value={editingCell ? editingCell.value : selectedValue}
-            onChange={e => {
-              if (selectedCell) {
-                if (editingCell) {
-                  setEditingCell({ ...editingCell, value: e.target.value });
-                } else {
-                  setEditingCell({
-                    key: selectedCell.key,
-                    field: selectedCell.field,
-                    value: e.target.value,
-                  });
-                }
-              }
-            }}
-            onKeyDown={e => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleSaveEdit();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                setEditingCell(null);
-              }
-            }}
-            placeholder={
-              selectedCell
-                ? `Edit [${selectedCell.field}] for key "${selectedCell.key}" (Press Enter to save)...`
-                : 'Select a cell, double-click or press Enter to edit...'
-            }
-            className={`w-full px-2.5 py-1 bg-background border border-border rounded text-xs text-foreground focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-colors ${selectedCell && isRtlLanguage(selectedCell.field) ? 'text-right' : 'text-left'
-              }`}
-          />
-        </div>
-
-        {/* Toggle Context (Description) Column */}
-        <button
-          type="button"
-          onClick={() => setShowDescription(!showDescription)}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs border transition-colors cursor-pointer shrink-0 ${showDescription
-            ? 'bg-primary/10 border-primary/30 text-primary font-medium'
-            : 'bg-background border-border text-muted-foreground hover:text-foreground'
-            }`}
-          title="Toggle Developer Context / Description Column"
-        >
-          <FileText className="size-3 text-primary" />
-          <span>{showDescription ? 'Context (Visible)' : 'Context'}</span>
-        </button>
-
-        {/* Copy / Paste notification pill */}
-        {copiedNotification && (
-          <div
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded shadow-2xs font-medium"
-          >
-            <Check className="size-3" />
-            <span>
-              {copiedNotification.startsWith('Pasted') ||
-                copiedNotification.startsWith('Converted') ||
-                copiedNotification.startsWith('Reverted') ||
-                copiedNotification.startsWith('Reset') ||
-                copiedNotification.startsWith('No ') ||
-                copiedNotification.startsWith('Copied')
-                ? copiedNotification
-                : `Copied ${copiedNotification}`}
-            </span>
-          </div>
-        )}
-      </div>
+      <FormulaBar
+        copiedNotification={copiedNotification}
+        editingCell={editingCell}
+        formulaInputRef={formulaInputRef}
+        handleSaveEdit={handleSaveEdit}
+        selectedCell={selectedCell}
+        selectedValue={selectedValue}
+        setEditingCell={setEditingCell}
+        setShowDescription={setShowDescription}
+        showDescription={showDescription}
+      />
 
       {/* Active Column-specific Missing Filter Alert Banner */}
       {filterMissingLang && (
@@ -1373,425 +1239,40 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
           </colgroup>
 
           {/* Top Column Headers */}
-          <thead className="sticky top-0 z-40 shadow-xs">
-            <tr className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              {/* Row Number & Multi-Select Header */}
-              <th
-                scope="col"
-                aria-label="Row selection header"
-                style={{ width: ROW_NUM_WIDTH, minWidth: ROW_NUM_WIDTH, left: 0 }}
-                className={`py-2.5 px-2 text-center bg-grid-header sticky top-0 left-0 z-50 select-none border-b border-border ${getFreezeLineClass(safeFrozenCount === 0)}`}
-              >
-                <div className="flex items-center justify-between px-0.5">
-                  <div
-                    role="presentation"
-                    className="p-1 -m-1 flex items-center justify-center"
-                  >
-                    <Checkbox
-                      checked={
-                        items.length === 0
-                          ? false
-                          : selectedRowKeys.size === items.length
-                            ? true
-                            : selectedRowKeys.size > 0
-                              ? 'indeterminate'
-                              : false
-                      }
-                      onCheckedChange={handleToggleSelectAll}
-                      className="size-4 rounded-[3px] border-2 cursor-pointer transition-opacity"
-                      aria-label={selectedRowKeys.size === items.length ? 'Deselect all rows' : 'Select all rows'}
-                      title={selectedRowKeys.size === items.length ? 'Deselect all rows' : 'Select all rows'}
-                    />
-                  </div>
-                  <span className="text-[11px] text-muted-foreground font-mono font-semibold">#</span>
-                  <span className="w-2.5" />
-                </div>
-              </th>
-
-              {/* Translation Key Header with Resize Handle */}
-              <th
-                style={{
-                  width: KEY_COL_WIDTH,
-                  minWidth: KEY_COL_WIDTH,
-                  left: isKeyFrozen ? ROW_NUM_WIDTH : undefined,
-                }}
-                className={`py-2.5 px-3 bg-grid-header sticky top-0 ${isKeyFrozen ? 'z-45' : 'z-40'
-                  } border-b border-border relative group/header ${getFreezeLineClass(isKeyLastFrozen)}`}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[11px] font-bold text-primary bg-primary/10 px-1.5 py-0.2 rounded">
-                      A
-                    </span>
-                    <span className="font-bold text-foreground">Translation Key</span>
-                    {isKeyFrozen && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setFrozenCount(0);
-                        }}
-                        title="Key column is frozen. Click to unfreeze."
-                        className="inline-flex items-center p-0.5 rounded hover:bg-muted text-primary cursor-pointer transition-colors"
-                      >
-                        <Pin className="size-3 fill-primary/30 shrink-0" />
-                      </button>
-                    )}
-                  </div>
-
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground text-xs font-mono cursor-pointer border border-border/70 bg-background shrink-0">
-                        <span>KEY</span>
-                        <ChevronDown className="size-3" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-52">
-                      <DropdownMenuLabel>Column: Key (A)</DropdownMenuLabel>
-                      <DropdownMenuItem
-                        onClick={() => setFrozenCount(isKeyFrozen ? 0 : 1)}
-                        className="gap-2 cursor-pointer text-xs"
-                      >
-                        {isKeyFrozen ? (
-                          <>
-                            <PinOff className="size-3.5 text-muted-foreground" />
-                            <span>Unfreeze Key Column</span>
-                          </>
-                        ) : (
-                          <>
-                            <Pin className="size-3.5 text-primary" />
-                            <span>Freeze Key Column</span>
-                          </>
-                        )}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => setShowDescription(!showDescription)}
-                        className="gap-2 cursor-pointer text-xs"
-                      >
-                        <FileText className="size-3.5 text-primary" />
-                        <span>{showDescription ? 'Hide Context Column' : 'Show Context Column'}</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onClick={() => {
-                          const allKeys = items.map(i => i.key).join('\n');
-                          handleCopyText(allKeys, 'all key names');
-                        }}
-                        className="gap-2 cursor-pointer text-xs"
-                      >
-                        <Copy className="size-3.5" />
-                        <span>Copy All Key Names</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onClick={() => {
-                          const newFreeze = safeFrozenCount === 1 ? 0 : 1;
-                          setFrozenCount(newFreeze);
-                        }}
-                        className="gap-2 cursor-pointer text-xs"
-                      >
-                        <Pin className="size-3.5" />
-                        <span>{safeFrozenCount >= 1 ? 'Unfreeze Key Column' : 'Freeze Key Column'}</span>
-                      </DropdownMenuItem>
-
-                      {selectedRowKeys.size > 0 && (
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setSelectedRowKeys(new Set());
-                            setLastSelectedRowKey(null);
-                          }}
-                          className="gap-2 cursor-pointer text-xs text-muted-foreground"
-                        >
-                          <X className="size-3.5" />
-                          <span>Deselect All ({selectedRowKeys.size})</span>
-                        </DropdownMenuItem>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-
-                {/* Resizable Divider Handle */}
-                <button
-                  type="button"
-                  aria-label="Resize key column"
-                  onMouseDown={(e) => handleStartResize('key', KEY_COL_WIDTH, e)}
-                  className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/60 active:bg-primary z-50 transition-colors bg-transparent border-0 p-0"
-                  title="Drag to resize column"
-                />
-              </th>
-
-              {/* Context / Description Header with Resize Handle */}
-              {showDescription && (
-                <th
-                  style={{
-                    width: DESC_COL_WIDTH,
-                    minWidth: DESC_COL_WIDTH,
-                  }}
-                  className="py-2.5 px-3 bg-grid-header sticky top-0 z-40 border-b border-r border-border relative group/header"
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-mono text-[11px] font-bold text-primary bg-primary/10 px-1.5 py-0.2 rounded shrink-0">
-                        B
-                      </span>
-                      <span className="font-bold text-foreground text-xs truncate">
-                        Developer Context
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => setShowDescription(false)}
-                      className="text-muted-foreground hover:text-foreground p-0.5 rounded hover:bg-muted cursor-pointer"
-                      title="Hide Developer Context column"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </div>
-
-                  {/* Resizable Divider Handle */}
-                  <button
-                    type="button"
-                    aria-label="Resize description column"
-                    onMouseDown={(e) => handleStartResize('description', DESC_COL_WIDTH, e)}
-                    className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/60 active:bg-primary z-50 transition-colors bg-transparent border-0 p-0"
-                    title="Drag to resize column"
-                  />
-                </th>
-              )}
-
-              {/* Language Column Headers with Resize Handle & Missing Keys Indicator */}
-              {languages.map((lang, idx) => {
-                const isLangFrozen = safeFrozenCount >= idx + 2;
-                const isLangLastFrozen = safeFrozenCount === idx + 2;
-                const descOffset = showDescription ? DESC_COL_WIDTH : 0;
-                let prevLangsWidth = 0;
-                for (let p = 0; p < idx; p++) {
-                  prevLangsWidth += getLangColWidth(languages[p]);
-                }
-                const langLeft = isLangFrozen
-                  ? ROW_NUM_WIDTH + (isKeyFrozen ? KEY_COL_WIDTH : 0) + descOffset + prevLangsWidth
-                  : undefined;
-                const colLetter = getColumnLetter(showDescription ? idx + 2 : idx + 1);
-                const currentWidth = getLangColWidth(lang);
-
-                const missingCount = missingCountByLang[lang] ?? 0;
-
-                return (
-                  <th
-                    key={lang}
-                    style={{
-                      width: columnWidths[lang],
-                      minWidth: currentWidth,
-                      left: langLeft,
-                    }}
-                    className={`py-2.5 px-3 bg-grid-header sticky top-0 ${isLangFrozen ? 'z-45' : 'z-40'
-                      } border-b border-border relative group/header ${getFreezeLineClass(isLangLastFrozen)}`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-mono text-[11px] font-bold text-primary bg-primary/10 px-1.5 py-0.2 rounded shrink-0">
-                          {colLetter}
-                        </span>
-                        <span
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            if (onRenameLanguage) {
-                              handleStartRenameLanguage(lang);
-                            }
-                          }}
-                          className="font-bold text-foreground tracking-wide shrink-0 cursor-pointer hover:underline"
-                          title="Double-click to rename language"
-                        >
-                          {lang.toUpperCase()}
-                        </span>
-                        <span className="text-[11px] font-normal text-muted-foreground truncate">
-                          {lang === 'my' ? '(မြန်မာ)' : lang === 'en' ? '(English)' : ''}
-                        </span>
-
-                        {/* Missing keys quick-filter badge */}
-                        {(missingCount > 0 || filterMissingLang === lang) && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (onToggleFilterMissingLang) {
-                                onToggleFilterMissingLang(lang);
-                              }
-                            }}
-                            title={
-                              filterMissingLang === lang
-                                ? `Filtering missing keys in ${lang.toUpperCase()}. Click to clear filter.`
-                                : `Click to filter ${missingCount} missing keys in ${lang.toUpperCase()}`
-                            }
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-semibold transition-colors cursor-pointer shrink-0 ${filterMissingLang === lang
-                              ? 'bg-amber-500 text-white font-bold shadow-2xs'
-                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30'
-                              }`}
-                          >
-                            <AlertCircle className="size-2.5 shrink-0" />
-                            <span>{filterMissingLang === lang ? 'Filtering' : `${missingCount} missing`}</span>
-                            {filterMissingLang === lang && <X className="size-2.5 ml-0.5" />}
-                          </button>
-                        )}
-
-                        {/* Zawgyi font detected badge */}
-                        {zawgyiStats[lang]?.hasZawgyi && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleConvertZawgyiToUnicode(lang);
-                            }}
-                            title={`Zawgyi font detected (${zawgyiStats[lang].count} keys)! Click to convert to Unicode.`}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/30 cursor-pointer transition-colors shrink-0"
-                          >
-                            <AlertTriangle className="size-2.5" />
-                            <span>Zawgyi ({zawgyiStats[lang].count})</span>
-                          </button>
-                        )}
-
-                        {isLangFrozen && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setFrozenCount(idx + 1);
-                            }}
-                            title={`${lang.toUpperCase()} column is frozen. Click to unfreeze.`}
-                            className="inline-flex items-center p-0.5 rounded hover:bg-muted text-primary cursor-pointer transition-colors"
-                          >
-                            <Pin className="size-3 fill-primary/30 shrink-0" />
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Custom Column Header Actions Dropdown */}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground text-xs font-mono cursor-pointer border border-border/70 bg-background shrink-0">
-                            <span className="uppercase font-bold">{lang}</span>
-                            <ChevronDown className="size-3" />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-56">
-                          <DropdownMenuLabel>Column: {lang.toUpperCase()}</DropdownMenuLabel>
-                          {onRenameLanguage && (
-                            <DropdownMenuItem
-                              onClick={() => handleStartRenameLanguage(lang)}
-                              className="gap-2 cursor-pointer text-xs"
-                            >
-                              <Pencil className="size-3.5 text-primary" />
-                              <span>Rename column ({lang.toUpperCase()})</span>
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            onClick={() => setFrozenCount(isLangFrozen ? idx + 1 : idx + 2)}
-                            className="gap-2 cursor-pointer text-xs"
-                          >
-                            {isLangFrozen ? (
-                              <>
-                                <PinOff className="size-3.5 text-muted-foreground" />
-                                <span>Unfreeze {lang.toUpperCase()} Column</span>
-                              </>
-                            ) : (
-                              <>
-                                <Pin className="size-3.5 text-primary" />
-                                <span>Freeze up to {lang.toUpperCase()} Column</span>
-                              </>
-                            )}
-                          </DropdownMenuItem>
-                          {zawgyiStats[lang]?.hasZawgyi && (
-                            <DropdownMenuItem
-                              onClick={() => handleConvertZawgyiToUnicode(lang)}
-                              className="gap-2 cursor-pointer text-xs font-semibold text-amber-600 dark:text-amber-400 focus:text-amber-500"
-                            >
-                              <Sparkles className="size-3.5 text-amber-500" />
-                              <span>Convert Zawgyi → Unicode ({zawgyiStats[lang].count})</span>
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            onClick={() => handleConvertUnicodeToZawgyi(lang)}
-                            className="gap-2 cursor-pointer text-xs"
-                          >
-                            <Type className="size-3.5 text-muted-foreground" />
-                            <span>Convert Unicode → Zawgyi</span>
-                          </DropdownMenuItem>
-                          {onOpenAiTranslate && (
-                            <DropdownMenuItem
-                              onClick={() => onOpenAiTranslate(lang)}
-                              className="gap-2 cursor-pointer text-xs font-medium text-primary focus:text-primary"
-                            >
-                              <Sparkles className="size-3.5 text-primary" />
-                              <span>Auto-Translate with AI</span>
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            onClick={() => {
-                              exportSingleLanguageJson(exportItems, lang, {
-                                format: 'json-combined',
-                                nested: false,
-                                indent: 2,
-                                includeMissing: true,
-                              });
-                            }}
-                            className="gap-2 cursor-pointer text-xs"
-                          >
-                            <Download className="size-3.5" />
-                            Download {lang}.json
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => exportSingleLanguageArb(exportItems, lang)}
-                            className="gap-2 cursor-pointer text-xs"
-                          >
-                            <Download className="size-3.5" />
-                            Download app_{lang.replace('-', '_')}.arb
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              const allVals = exportItems.map(i => i[lang] || '').join('\n');
-                              handleCopyText(allVals, `all ${lang.toUpperCase()} values`);
-                            }}
-                            className="gap-2 cursor-pointer text-xs"
-                          >
-                            <CopyCheck className="size-3.5" />
-                            Copy all {lang.toUpperCase()} text
-                          </DropdownMenuItem>
-                          {languages.length > 1 && onDeleteLanguage && (
-                            <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onClick={() => onDeleteLanguage(lang)}
-                                className="gap-2 text-destructive focus:text-destructive cursor-pointer"
-                              >
-                                <Trash2 className="size-3.5" />
-                                Remove {lang.toUpperCase()} column
-                              </DropdownMenuItem>
-                            </>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-
-                    {/* Resizable Divider Handle */}
-                    <button
-                      type="button"
-                      aria-label={`Resize ${lang} column`}
-                      onMouseDown={(e) => handleStartResize(lang, currentWidth, e)}
-                      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-primary/60 active:bg-primary z-50 transition-colors bg-transparent border-0 p-0"
-                      title="Drag to resize column"
-                    />
-                  </th>
-                );
-              })}
-
-              {/* Action Column Header (Frozen on Right) */}
-              <th
-                scope="col"
-                aria-label="Row actions"
-                style={{ width: MENU_COL_WIDTH, minWidth: MENU_COL_WIDTH, right: 0 }}
-                className="py-2.5 px-2 text-center bg-grid-header sticky top-0 right-0 z-50 select-none border-b border-l border-border shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)] dark:shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.5)]"
-              >
-                Menu
-              </th>
-            </tr>
-          </thead>
+          <SheetHeader
+            DESC_COL_WIDTH={DESC_COL_WIDTH}
+            KEY_COL_WIDTH={KEY_COL_WIDTH}
+            MENU_COL_WIDTH={MENU_COL_WIDTH}
+            ROW_NUM_WIDTH={ROW_NUM_WIDTH}
+            columnWidths={columnWidths}
+            exportItems={exportItems}
+            filterMissingLang={filterMissingLang}
+            getFreezeLineClass={getFreezeLineClass}
+            getLangColWidth={getLangColWidth}
+            handleConvertUnicodeToZawgyi={handleConvertUnicodeToZawgyi}
+            handleConvertZawgyiToUnicode={handleConvertZawgyiToUnicode}
+            handleCopyText={handleCopyText}
+            handleStartRenameLanguage={handleStartRenameLanguage}
+            handleStartResize={handleStartResize}
+            handleToggleSelectAll={handleToggleSelectAll}
+            isKeyFrozen={isKeyFrozen}
+            isKeyLastFrozen={isKeyLastFrozen}
+            items={items}
+            languages={languages}
+            missingCountByLang={missingCountByLang}
+            onDeleteLanguage={onDeleteLanguage}
+            onOpenAiTranslate={onOpenAiTranslate}
+            onRenameLanguage={onRenameLanguage}
+            onToggleFilterMissingLang={onToggleFilterMissingLang}
+            safeFrozenCount={safeFrozenCount}
+            selectedRowKeys={selectedRowKeys}
+            setFrozenCount={setFrozenCount}
+            setLastSelectedRowKey={setLastSelectedRowKey}
+            setSelectedRowKeys={setSelectedRowKeys}
+            setShowDescription={setShowDescription}
+            showDescription={showDescription}
+            zawgyiStats={zawgyiStats}
+          />
 
           {/* Full Spreadsheet Body */}
           <tbody className="text-sm font-sans">
@@ -2311,197 +1792,27 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                       })}
 
                       {/* Custom Row Actions Dropdown Menu (Frozen on Right) */}
-                      <td
-                        aria-label={`Row actions for row ${rowNumber}`}
-                        style={{ width: MENU_COL_WIDTH, minWidth: MENU_COL_WIDTH, right: 0 }}
-                        className={`py-1 px-1 text-center border-b border-l border-border ${isRowSelected
-                            ? 'bg-primary/10 dark:bg-primary/20 group-hover:bg-primary/15 dark:group-hover:bg-primary/25'
-                            : 'bg-card group-hover:bg-muted'
-                          } sticky right-0 z-20 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)] dark:shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.5)] transition-colors`}
-                      >
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label={`Row actions for key ${item.key}`}
-                              title={`Row actions for key ${item.key}`}
-                              className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground cursor-pointer"
-                            >
-                              <MoreHorizontal className="size-4" />
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-48">
-                            <DropdownMenuLabel className="font-mono text-xs truncate">
-                              {item.key}
-                            </DropdownMenuLabel>
-                            <DropdownMenuSeparator />
-                            {selectedRowKeys.size > 1 && selectedRowKeys.has(item.key) ? (
-                              <>
-                                <DropdownMenuItem
-                                  onClick={handleBulkApprove}
-                                  className="gap-2 cursor-pointer text-xs font-medium text-emerald-600 dark:text-emerald-400 focus:text-emerald-600 focus:bg-emerald-500/10"
-                                >
-                                  <CheckCircle2 className="size-3.5" />
-                                  Approve Selected ({selectedRowKeys.size})
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={handleBulkNeedsReview}
-                                  className="gap-2 cursor-pointer text-xs font-medium text-amber-600 dark:text-amber-400 focus:text-amber-600 focus:bg-amber-500/10"
-                                >
-                                  <AlertCircle className="size-3.5" />
-                                  Mark Needs Review ({selectedRowKeys.size})
-                                </DropdownMenuItem>
-                                {onUpdateMaxLength && (
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  setMaxLengthEdit({
-                                    key: item.key,
-                                    value: typeof item.maxLength === 'number' && item.maxLength > 0 ? String(item.maxLength) : '',
-                                  })
-                                }
-                                className="gap-2 cursor-pointer text-xs"
-                              >
-                                <Type className="size-3.5 text-muted-foreground" />
-                                {typeof item.maxLength === 'number' && item.maxLength > 0
-                                  ? `Max Length (${item.maxLength})`
-                                  : 'Set Max Length'}
-                              </DropdownMenuItem>
-                            )}
-                            {onUpdateContextUrl && (
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  setContextUrlEdit({
-                                    key: item.key,
-                                    value: item.contextUrl || '',
-                                  })
-                                }
-                                className="gap-2 cursor-pointer text-xs"
-                              >
-                                <ExternalLink className="size-3.5 text-muted-foreground" />
-                                {item.contextUrl ? 'Edit Context Link' : 'Set Context Link'}
-                              </DropdownMenuItem>
-                            )}
-                            {onOpenAiTranslate && (
-                                  <DropdownMenuItem
-                                    onClick={handleBulkAiTranslate}
-                                    className="gap-2 cursor-pointer text-xs"
-                                  >
-                                    <Sparkles className="size-3.5 text-primary" />
-                                    AI Translate Selected ({selectedRowKeys.size})
-                                  </DropdownMenuItem>
-                                )}
-                                <DropdownMenuSeparator />
-                              </>
-                            ) : (
-                              onUpdateRowStatus && (
-                                <>
-                                  <DropdownMenuItem
-                                    onClick={() => onUpdateRowStatus(item.key, 'approved')}
-                                    className="gap-2 cursor-pointer text-xs font-medium text-emerald-600 dark:text-emerald-400 focus:text-emerald-600 focus:bg-emerald-500/10"
-                                  >
-                                    <CheckCircle2 className="size-3.5" />
-                                    Mark as Approved
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    onClick={() => onUpdateRowStatus(item.key, 'needs-review')}
-                                    className="gap-2 cursor-pointer text-xs font-medium text-amber-600 dark:text-amber-400 focus:text-amber-600 focus:bg-amber-500/10"
-                                  >
-                                    <AlertCircle className="size-3.5" />
-                                    Mark for Review
-                                  </DropdownMenuItem>
-                                  <DropdownMenuSeparator />
-                                </>
-                              )
-                            )}
-                            {onUpdateMaxLength && (
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  setMaxLengthEdit({
-                                    key: item.key,
-                                    value: typeof item.maxLength === 'number' && item.maxLength > 0 ? String(item.maxLength) : '',
-                                  })
-                                }
-                                className="gap-2 cursor-pointer text-xs"
-                              >
-                                <Type className="size-3.5 text-muted-foreground" />
-                                {typeof item.maxLength === 'number' && item.maxLength > 0
-                                  ? `Max Length (${item.maxLength})`
-                                  : 'Set Max Length'}
-                              </DropdownMenuItem>
-                            )}
-                            {onUpdateContextUrl && (
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  setContextUrlEdit({
-                                    key: item.key,
-                                    value: item.contextUrl || '',
-                                  })
-                                }
-                                className="gap-2 cursor-pointer text-xs"
-                              >
-                                <ExternalLink className="size-3.5 text-muted-foreground" />
-                                {item.contextUrl ? 'Edit Context Link' : 'Set Context Link'}
-                              </DropdownMenuItem>
-                            )}
-                            {onOpenAiTranslate && (
-                              <DropdownMenuItem
-                                onClick={() => onOpenAiTranslate(undefined, item.key)}
-                                className="gap-2 cursor-pointer text-xs"
-                              >
-                                <Sparkles className="size-3.5" />
-                                Translate with AI
-                              </DropdownMenuItem>
-                            )}
-                            <DropdownMenuItem
-                              onClick={() => handleCopyText(item.key, 'key name')}
-                              className="gap-2 cursor-pointer text-xs"
-                            >
-                              <Copy className="size-3.5" />
-                              Copy Key Name
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => {
-                                const translations = languages
-                                  .map(l => `${l.toUpperCase()}: ${item[l] || ''}`)
-                                  .join('\n');
-                                handleCopyText(translations, 'all translations');
-                              }}
-                              className="gap-2 cursor-pointer text-xs"
-                            >
-                              <CopyCheck className="size-3.5" />
-                              Copy All Translations
-                            </DropdownMenuItem>
-                            {onDuplicateRow && (
-                              <DropdownMenuItem
-                                onClick={() => onDuplicateRow(item)}
-                                className="gap-2 cursor-pointer text-xs"
-                              >
-                                <Layers className="size-3.5" />
-                                Duplicate Row
-                              </DropdownMenuItem>
-                            )}
-                            <DropdownMenuItem
-                              onClick={() => {
-                                for (const l of languages) {
-                                  handleInternalUpdateCell(item.key, l, '');
-                                }
-                              }}
-                              className="gap-2 cursor-pointer text-xs"
-                            >
-                              <Eraser className="size-3.5" />
-                              Clear Translations
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onClick={() => onDeleteRow(item.key)}
-                              className="gap-2 text-destructive focus:text-destructive cursor-pointer text-xs"
-                            >
-                              <Trash2 className="size-3.5" />
-                              Delete Row
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </td>
+                      <RowActionsCell
+                        MENU_COL_WIDTH={MENU_COL_WIDTH}
+                        handleBulkAiTranslate={handleBulkAiTranslate}
+                        handleBulkApprove={handleBulkApprove}
+                        handleBulkNeedsReview={handleBulkNeedsReview}
+                        handleCopyText={handleCopyText}
+                        handleInternalUpdateCell={handleInternalUpdateCell}
+                        isRowSelected={isRowSelected}
+                        item={item}
+                        languages={languages}
+                        onDeleteRow={onDeleteRow}
+                        onDuplicateRow={onDuplicateRow}
+                        onOpenAiTranslate={onOpenAiTranslate}
+                        onUpdateContextUrl={onUpdateContextUrl}
+                        onUpdateMaxLength={onUpdateMaxLength}
+                        onUpdateRowStatus={onUpdateRowStatus}
+                        rowNumber={rowNumber}
+                        selectedRowKeys={selectedRowKeys}
+                        setContextUrlEdit={setContextUrlEdit}
+                        setMaxLengthEdit={setMaxLengthEdit}
+                      />
                     </tr>
                   );
                 })}
@@ -2520,52 +1831,9 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
         </table>
 
           {/* Live Multiplayer Peer Cursors */}
-          {collabPeers?.map((peer) => {
-            if (
-              !peer.pointer ||
-              typeof peer.pointer.x !== 'number' ||
-              typeof peer.pointer.y !== 'number' ||
-              isNaN(peer.pointer.x) ||
-              isNaN(peer.pointer.y)
-            ) {
-              return null;
-            }
-            return (
-              <div
-                key={`${peer.name}-${peer.clientID ?? peer.color}`}
-                className="absolute top-0 left-0 pointer-events-none z-30 select-none will-change-transform [transform:translate3d(var(--pointer-x),var(--pointer-y),0)] transition-opacity duration-150 ease-out"
-                style={
-                  {
-                    '--pointer-x': `${peer.pointer.x}px`,
-                    '--pointer-y': `${peer.pointer.y}px`,
-                    '--peer-color': peer.color,
-                  } as React.CSSProperties
-                }
-              >
-                {/* Figma-style SVG Arrow Pointer */}
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  className="drop-shadow-md"
-                >
-                  <path
-                    d="M3 3L10.5 21L14 13.5L21.5 10L3 3Z"
-                    fill="var(--peer-color)"
-                    stroke="#ffffff"
-                    strokeWidth="1.75"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-
-                {/* Peer Name Tag Badge with Avatar Color - positioned snugly at arrow notch */}
-                <div className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold text-white shadow-md shadow-black/25 whitespace-nowrap tracking-tight bg-[var(--peer-color)]">
-                  <span>{peer.name}</span>
-                </div>
-              </div>
-            );
-          })}
+          <PeerCursors
+            collabPeers={collabPeers}
+          />
         </div>
 
         {items.length === 0 && (
@@ -2654,391 +1922,45 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
       </div>
 
       {/* Cell Right-Click Context Menu (Custom DropdownMenu Component) */}
-      {contextMenu && (
-        <DropdownMenu
-          open={!!contextMenu}
-          onOpenChange={(open) => {
-            if (!open) setContextMenu(null);
-          }}
-        >
-          <DropdownMenuTrigger asChild>
-            <div
-              style={{
-                position: 'fixed',
-                left: `${contextMenu.x}px`,
-                top: `${contextMenu.y}px`,
-                width: 1,
-                height: 1,
-                pointerEvents: 'none',
-                visibility: 'hidden',
-              }}
-              tabIndex={-1}
-              aria-hidden="true"
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="start"
-            side="bottom"
-            sideOffset={2}
-            className="w-56 shadow-2xl"
-          >
-            {(() => {
-              const currentItem = items.find(i => i.key === contextMenu.key);
-              if (!currentItem) return null;
-
-              const isKeyField = contextMenu.field === 'key';
-              const isDescField = contextMenu.field === 'description';
-              const isLangField = !isKeyField && !isDescField;
-              const cellValue = isKeyField
-                ? currentItem.key
-                : isDescField
-                  ? currentItem.description || ''
-                  : currentItem[contextMenu.field] || '';
-              const hasVal = Boolean(cellValue);
-              const isMyanmar = contextMenu.field === 'my';
-              const isZawgyiValue = hasVal && isZawgyi(cellValue);
-              const prevVal = !isKeyField && !isDescField
-                ? previousValues[contextMenu.key]?.[contextMenu.field]
-                : undefined;
-              const hasPrevious = prevVal !== undefined && prevVal !== cellValue;
-
-              return (
-                <>
-                  {/* Context Header */}
-                  <DropdownMenuLabel className="font-mono text-xs flex items-center justify-between gap-2">
-                    <span className="truncate">{currentItem.key}</span>
-                    <span className="text-xs font-sans px-1.5 py-0.5 rounded bg-muted text-muted-foreground uppercase shrink-0">
-                      {contextMenu.field}
-                    </span>
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-
-                  {/* Edit Cell */}
-                  <DropdownMenuItem
-                    onClick={() => handleStartEdit(currentItem.key, contextMenu.field, cellValue)}
-                    className="gap-2 cursor-pointer text-xs"
-                  >
-                    <Pencil className="size-3.5" />
-                    <span>Edit Cell</span>
-                  </DropdownMenuItem>
-
-                  {/* Copy & Paste */}
-                  <DropdownMenuItem
-                    onClick={() => handleCopyText(cellValue, isKeyField ? 'key name' : `${contextMenu.field} value`)}
-                    className="gap-2 cursor-pointer text-xs"
-                    disabled={!cellValue}
-                  >
-                    <Copy className="size-3.5" />
-                    <span>Copy Cell Value</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => handlePasteFromClipboard(currentItem.key, contextMenu.field)}
-                    className="gap-2 cursor-pointer text-xs"
-                  >
-                    <ClipboardPaste className="size-3.5" />
-                    <span>Paste into Cell</span>
-                  </DropdownMenuItem>
-
-                  {/* Clear Cell (if language or description) */}
-                  {!isKeyField && (
-                    <DropdownMenuItem
-                      onClick={() => handleInternalUpdateCell(currentItem.key, contextMenu.field, '')}
-                      className="gap-2 cursor-pointer text-xs"
-                      disabled={!cellValue}
-                    >
-                      <Eraser className="size-3.5" />
-                      <span>Clear Cell</span>
-                    </DropdownMenuItem>
-                  )}
-
-                  {/* 1-Click Revert (if previous value exists) */}
-                  {hasPrevious && (
-                    <DropdownMenuItem
-                      onClick={() => handleRevertCell(currentItem.key, contextMenu.field)}
-                      className="gap-2 cursor-pointer text-xs"
-                    >
-                      <Undo2 className="size-3.5" />
-                      <span>Revert to Previous</span>
-                    </DropdownMenuItem>
-                  )}
-
-                  {/* AI Translation & Myanmar Font actions for language cells */}
-                  {isLangField && (
-                    <>
-                      <DropdownMenuSeparator />
-                      {onOpenAiTranslate && (
-                        <DropdownMenuItem
-                          onClick={() => onOpenAiTranslate(contextMenu.field, currentItem.key)}
-                          className="gap-2 cursor-pointer text-xs"
-                        >
-                          <Sparkles className="size-3.5" />
-                          <span>Translate with AI ({contextMenu.field.toUpperCase()})</span>
-                        </DropdownMenuItem>
-                      )}
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setIcuBuilderTarget({
-                            key: currentItem.key,
-                            field: contextMenu.field,
-                            initialValue: cellValue,
-                          });
-                          setContextMenu(null);
-                        }}
-                        className="gap-2 cursor-pointer text-xs"
-                      >
-                        <Code2 className="size-3.5 text-primary" />
-                        <span>Build ICU Message...</span>
-                      </DropdownMenuItem>
-
-                      {(isMyanmar || isZawgyiValue) && (
-                        <>
-                          <DropdownMenuItem
-                            onClick={() => handleConvertCellZawgyiToUnicode(currentItem.key, contextMenu.field)}
-                            className="gap-2 cursor-pointer text-xs"
-                            disabled={!cellValue}
-                          >
-                            <AlertTriangle className="size-3.5" />
-                            <span>Convert Zawgyi → Unicode</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              if (cellValue) {
-                                handleInternalUpdateCell(
-                                  currentItem.key,
-                                  contextMenu.field,
-                                  unicodeToZawgyi(cellValue)
-                                );
-                                setCopiedNotification('Converted cell to Zawgyi');
-                                setTimeout(() => setCopiedNotification(null), 1500);
-                              }
-                            }}
-                            className="gap-2 cursor-pointer text-xs"
-                            disabled={!cellValue}
-                          >
-                            <Type className="size-3.5" />
-                            <span>Convert Unicode → Zawgyi</span>
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                    </>
-                  )}
-
-                  {/* Row Management Separator */}
-                  <DropdownMenuSeparator />
-
-                  {/* Row Review Status */}
-                  {onUpdateRowStatus && (
-                    <>
-                      {currentItem.status !== 'approved' && (
-                        <DropdownMenuItem
-                          onClick={() => onUpdateRowStatus(currentItem.key, 'approved')}
-                          className="gap-2 cursor-pointer text-xs font-medium text-emerald-600 dark:text-emerald-400 focus:text-emerald-600 focus:bg-emerald-500/10"
-                        >
-                          <CheckCircle2 className="size-3.5" />
-                          <span>Mark Row as Approved</span>
-                        </DropdownMenuItem>
-                      )}
-                      {currentItem.status !== 'needs-review' && (
-                        <DropdownMenuItem
-                          onClick={() => onUpdateRowStatus(currentItem.key, 'needs-review')}
-                          className="gap-2 cursor-pointer text-xs font-medium text-amber-600 dark:text-amber-400 focus:text-amber-600 focus:bg-amber-500/10"
-                        >
-                          <AlertCircle className="size-3.5" />
-                          <span>Mark Row for Review</span>
-                        </DropdownMenuItem>
-                      )}
-                    </>
-                  )}
-
-                  {/* Row duplication and key copy */}
-                  <DropdownMenuItem
-                    onClick={() => handleCopyText(currentItem.key, 'key name')}
-                    className="gap-2 cursor-pointer text-xs"
-                  >
-                    <ClipboardCopy className="size-3.5" />
-                    <span>Copy Key Name</span>
-                  </DropdownMenuItem>
-                  {onDuplicateRow && (
-                    <DropdownMenuItem
-                      onClick={() => onDuplicateRow(currentItem)}
-                      className="gap-2 cursor-pointer text-xs"
-                    >
-                      <Layers className="size-3.5" />
-                      <span>Duplicate Row</span>
-                    </DropdownMenuItem>
-                  )}
-
-                  {/* Delete Row */}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => onDeleteRow(currentItem.key)}
-                    className="gap-2 text-destructive focus:text-destructive cursor-pointer text-xs font-medium"
-                  >
-                    <Trash2 className="size-3.5" />
-                    <span>Delete Row</span>
-                  </DropdownMenuItem>
-                </>
-              );
-            })()}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <CellContextMenu
+        contextMenu={contextMenu}
+        handleConvertCellZawgyiToUnicode={handleConvertCellZawgyiToUnicode}
+        handleCopyText={handleCopyText}
+        handleInternalUpdateCell={handleInternalUpdateCell}
+        handlePasteFromClipboard={handlePasteFromClipboard}
+        handleRevertCell={handleRevertCell}
+        handleStartEdit={handleStartEdit}
+        items={items}
+        onDeleteRow={onDeleteRow}
+        onDuplicateRow={onDuplicateRow}
+        onOpenAiTranslate={onOpenAiTranslate}
+        onUpdateRowStatus={onUpdateRowStatus}
+        previousValues={previousValues}
+        setContextMenu={setContextMenu}
+        setCopiedNotification={setCopiedNotification}
+        setIcuBuilderTarget={setIcuBuilderTarget}
+      />
 
       {/* Excel Bottom Status Bar with Reset Widths option */}
-      <HorizontalScrollContainer
-        gradientFrom="from-grid-header"
-        wrapperClassName="bg-grid-header text-[11px] sm:text-xs border-t border-border select-none shrink-0"
-        className="justify-between gap-2 sm:gap-3 px-2.5 sm:px-4 py-1 sm:py-1.5 h-full min-w-full"
-      >
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          <span className="font-medium text-foreground whitespace-nowrap">
-            {isFilteredSubset ? (
-              <>
-                <span className="font-bold">{catalogCount.toLocaleString()}</span> keys
-                <span className="text-muted-foreground"> · </span>
-                <span className="font-bold">{items.length.toLocaleString()}</span> shown
-              </>
-            ) : (
-              <>
-                <span className="font-bold">{items.length.toLocaleString()}</span> keys
-              </>
-            )}
-          </span>
-          <span className="text-muted-foreground">•</span>
-          <span className="text-muted-foreground whitespace-nowrap">
-            <span className="hidden sm:inline">Languages ({languages.length}): </span>
-            <span className="font-semibold text-foreground">
-              {languages.map(l => l.toUpperCase()).join(', ')}
-            </span>
-          </span>
-          <span className="text-muted-foreground">•</span>
-          <div className="flex items-center gap-1 text-muted-foreground whitespace-nowrap">
-            <Pin className="size-3 text-primary shrink-0" />
-            <span className="hidden sm:inline">Freeze:</span>
-            <button
-              onClick={() => setFrozenCount(safeFrozenCount > 0 ? 0 : 1)}
-              className="font-medium text-foreground hover:text-primary hover:underline cursor-pointer"
-              title="Click to toggle freeze panes"
-            >
-              {safeFrozenCount === 0
-                ? 'None'
-                : safeFrozenCount === 1
-                  ? 'Key'
-                  : `Key + ${languages.slice(0, safeFrozenCount - 1).map(l => l.toUpperCase()).join(', ')}`}
-            </button>
-            {safeFrozenCount > 0 && (
-              <button
-                onClick={() => setFrozenCount(0)}
-                className="text-xs text-muted-foreground hover:text-destructive ml-0.5 cursor-pointer"
-                title="Unfreeze all columns"
-              >
-                (✕)
-              </button>
-            )}
-          </div>
-          <span className="text-muted-foreground">•</span>
-          <button
-            onClick={handleResetColumnWidths}
-            className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-            title="Reset custom column widths to defaults"
-          >
-            Reset Widths
-          </button>
-          <span className="text-muted-foreground hidden lg:inline">•</span>
-          <span className="text-muted-foreground hidden lg:flex items-center gap-1.5 text-[11px]">
-            Developed with <Heart className="size-3 text-rose-500 fill-rose-500 inline shrink-0" /> by{' '}
-            <a href="https://pyaephyomaung.dev" target="_blank" rel="noopener noreferrer" className="font-semibold text-foreground hover:text-primary transition-colors hover:underline">Pyae Phyo Maung</a>
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-2">
-          <button
-            onClick={onAddRow}
-            className="flex items-center gap-1 text-primary hover:underline font-semibold cursor-pointer whitespace-nowrap text-[11px] sm:text-xs"
-          >
-            <Plus className="size-3" />
-            <span>Add Row</span>
-          </button>
-          <span className="text-muted-foreground hidden md:inline">•</span>
-          <span className="text-[11px] text-muted-foreground hidden md:inline whitespace-nowrap">
-            Arrows to navigate • Double click or Enter to edit
-          </span>
-        </div>
-      </HorizontalScrollContainer>
+      <SheetStatusBar
+        catalogCount={catalogCount}
+        handleResetColumnWidths={handleResetColumnWidths}
+        isFilteredSubset={isFilteredSubset}
+        items={items}
+        languages={languages}
+        onAddRow={onAddRow}
+        safeFrozenCount={safeFrozenCount}
+        setFrozenCount={setFrozenCount}
+      />
 
       {/* Rename Language Column Modal */}
-      <Dialog
-        open={Boolean(renameLangTarget)}
-        onOpenChange={open => {
-          if (!open) setRenameLangTarget(null);
-        }}
-      >
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="text-base font-semibold text-foreground">
-              Rename Language Column
-            </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
-              Change the column code for <code className="font-mono text-primary font-bold">{renameLangTarget?.toUpperCase()}</code> across the active project.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form
-            onSubmit={e => {
-              e.preventDefault();
-              const trimmed = renameLangValue.trim().toLowerCase();
-              if (
-                renameLangTarget &&
-                trimmed &&
-                trimmed !== renameLangTarget.toLowerCase()
-              ) {
-                onRenameLanguage?.(renameLangTarget, trimmed);
-              }
-              setRenameLangTarget(null);
-            }}
-          >
-            <DialogBody className="space-y-3 text-xs">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="rename-lang-code-input" className="text-xs font-semibold text-foreground">
-                  Language Code:
-                </label>
-                <Input
-                  id="rename-lang-code-input"
-                  value={renameLangValue}
-                  onChange={e => setRenameLangValue(e.target.value)}
-                  placeholder="e.g. es, fr, ja, th"
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-            </DialogBody>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setRenameLangTarget(null)}
-                className="h-8 text-xs cursor-pointer"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={
-                  !renameLangValue.trim() ||
-                  renameLangValue.trim().toLowerCase() ===
-                  renameLangTarget?.toLowerCase()
-                }
-                className="h-8 text-xs font-semibold cursor-pointer"
-              >
-                Rename Column
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <RenameLanguageDialog
+        onRenameLanguage={onRenameLanguage}
+        renameLangTarget={renameLangTarget}
+        renameLangValue={renameLangValue}
+        setRenameLangTarget={setRenameLangTarget}
+        setRenameLangValue={setRenameLangValue}
+      />
 
       {/* Zawgyi to Unicode Conversion Preview Modal */}
       <ZawgyiConvertModal
@@ -3068,213 +1990,30 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
       />
 
       {/* Floating Bulk Actions Bar when rows are selected */}
-      {selectedRowKeys.size > 0 && (
-        <div
-          data-testid="bulk-actions-bar"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-background/95 dark:bg-zinc-900/95 px-3.5 py-2 rounded-full border border-border shadow-2xl"
-        >
-          <div className="flex items-center gap-1.5 pr-2.5 border-r border-border text-xs font-semibold text-foreground select-none">
-            <span className="px-2 py-0.5 rounded-full bg-primary/15 text-primary text-xs font-mono font-bold">
-              {selectedRowKeys.size}
-            </span>{' '}
-            <span>{selectedRowKeys.size === 1 ? 'key selected' : 'keys selected'}</span>
-          </div>
-
-          {/* Bulk Approve */}
-          <Button
-            size="sm"
-            onClick={handleBulkApprove}
-            className="h-7 px-2.5 gap-1.5 text-xs font-semibold bg-emerald-800 hover:bg-emerald-900 text-white shadow-xs cursor-pointer"
-            title="Approve all selected keys and register to Translation Memory"
-          >
-            <CheckCircle2 className="size-3.5" />
-            <span>Approve</span>
-          </Button>
-
-          {/* Bulk Mark Needs Review */}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleBulkNeedsReview}
-            className="h-7 px-2.5 gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/10 cursor-pointer"
-            title="Mark selected keys as Needs Review"
-          >
-            <AlertCircle className="size-3.5" />
-            <span>Needs Review</span>
-          </Button>
-
-          {/* Bulk AI Translate */}
-          {onOpenAiTranslate && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleBulkAiTranslate}
-              className="h-7 px-2.5 gap-1.5 text-xs font-semibold text-primary border-primary/30 hover:bg-primary/10 cursor-pointer"
-              title="Translate selected keys with AI"
-            >
-              <Sparkles className="size-3.5 text-primary" />
-              <span>AI Translate</span>
-            </Button>
-          )}
-
-          {/* Bulk Delete */}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={handleBulkDelete}
-            className="h-7 px-2 gap-1.5 text-xs font-semibold text-destructive hover:bg-destructive/10 cursor-pointer"
-            title="Delete selected keys"
-          >
-            <Trash2 className="size-3.5" />
-            <span>Delete</span>
-          </Button>
-
-          {/* Deselect All */}
-          <button
-            onClick={() => {
-              setSelectedRowKeys(new Set());
-              setLastSelectedRowKey(null);
-            }}
-            className="p-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted ml-0.5 cursor-pointer transition-colors"
-            title="Deselect all rows (Esc)"
-            aria-label="Deselect all rows"
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-      )}
+      <BulkActionsBar
+        handleBulkAiTranslate={handleBulkAiTranslate}
+        handleBulkApprove={handleBulkApprove}
+        handleBulkDelete={handleBulkDelete}
+        handleBulkNeedsReview={handleBulkNeedsReview}
+        onOpenAiTranslate={onOpenAiTranslate}
+        selectedRowKeys={selectedRowKeys}
+        setLastSelectedRowKey={setLastSelectedRowKey}
+        setSelectedRowKeys={setSelectedRowKeys}
+      />
 
       {/* Inline Max Length Edit Dialog */}
-      <Dialog open={Boolean(maxLengthEdit)} onOpenChange={open => !open && setMaxLengthEdit(null)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="text-sm font-semibold">Set Max Character Limit</DialogTitle>
-            <DialogDescription className="text-xs font-mono truncate">
-              {maxLengthEdit?.key}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="space-y-2 text-xs">
-            <label htmlFor="inline-max-length-input" className="text-xs font-medium text-foreground block">
-              Max Characters (leave empty to remove limit)
-            </label>
-            <Input
-              id="inline-max-length-input"
-              type="number"
-              min={1}
-              value={maxLengthEdit?.value ?? ''}
-              onChange={e =>
-                setMaxLengthEdit(prev => (prev ? { ...prev, value: e.target.value } : null))
-              }
-              placeholder="e.g. 24"
-              className="font-mono text-xs"
-            />
-          </DialogBody>
-          <DialogFooter className="gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (maxLengthEdit && onUpdateMaxLength) {
-                  onUpdateMaxLength(maxLengthEdit.key, undefined);
-                }
-                setMaxLengthEdit(null);
-              }}
-              className="text-xs cursor-pointer"
-            >
-              Clear Limit
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                if (maxLengthEdit && onUpdateMaxLength) {
-                  const parsed = parseInt(maxLengthEdit.value.trim(), 10);
-                  onUpdateMaxLength(
-                    maxLengthEdit.key,
-                    Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
-                  );
-                }
-                setMaxLengthEdit(null);
-              }}
-              className="text-xs cursor-pointer"
-            >
-              Save Limit
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <MaxLengthDialog
+        maxLengthEdit={maxLengthEdit}
+        onUpdateMaxLength={onUpdateMaxLength}
+        setMaxLengthEdit={setMaxLengthEdit}
+      />
 
       {/* Inline Context Link Edit Dialog */}
-      <Dialog open={Boolean(contextUrlEdit)} onOpenChange={open => !open && setContextUrlEdit(null)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="text-sm font-semibold">Set Visual Context Link</DialogTitle>
-            <DialogDescription className="text-xs font-mono truncate">
-              {contextUrlEdit?.key}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="space-y-2 text-xs">
-            <label htmlFor="inline-context-url-input" className="text-xs font-medium text-foreground block">
-              Figma / Screenshot URL (http:// or https://)
-            </label>
-            <Input
-              id="inline-context-url-input"
-              type="url"
-              value={contextUrlEdit?.value ?? ''}
-              onChange={e =>
-                setContextUrlEdit(prev => (prev ? { ...prev, value: e.target.value, error: undefined } : null))
-              }
-              placeholder="https://figma.com/file/..."
-              className="font-mono text-xs"
-            />
-            {contextUrlEdit?.error && (
-              <p className="text-[11px] text-destructive font-medium">{contextUrlEdit.error}</p>
-            )}
-          </DialogBody>
-          <DialogFooter className="gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (contextUrlEdit && onUpdateContextUrl) {
-                  onUpdateContextUrl(contextUrlEdit.key, undefined);
-                }
-                setContextUrlEdit(null);
-              }}
-              className="text-xs cursor-pointer"
-            >
-              Clear Link
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                if (!contextUrlEdit || !onUpdateContextUrl) return;
-                const trimmed = contextUrlEdit.value.trim();
-                if (!trimmed) {
-                  onUpdateContextUrl(contextUrlEdit.key, undefined);
-                  setContextUrlEdit(null);
-                  return;
-                }
-                const safe = sanitizeContextUrl(trimmed);
-                if (!safe) {
-                  setContextUrlEdit(prev =>
-                    prev ? { ...prev, error: 'Please enter a valid http:// or https:// URL.' } : null
-                  );
-                  return;
-                }
-                onUpdateContextUrl(contextUrlEdit.key, safe);
-                setContextUrlEdit(null);
-              }}
-              className="text-xs cursor-pointer"
-            >
-              Save Link
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ContextLinkDialog
+        contextUrlEdit={contextUrlEdit}
+        onUpdateContextUrl={onUpdateContextUrl}
+        setContextUrlEdit={setContextUrlEdit}
+      />
     </div>
   );
 };
