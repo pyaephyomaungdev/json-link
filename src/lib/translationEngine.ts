@@ -11,6 +11,7 @@
  */
 
 import { TranslationItem } from '@/types';
+import { VARIABLE_REGEX, findIcuBlocks, parsePlaceholders } from './placeholders';
 
 // ==========================================
 // 1. Types & Interfaces
@@ -87,12 +88,6 @@ export interface TranslationInspection {
 // 2. Hidden Implementation (Behind the Seam)
 // ==========================================
 
-// Comprehensive regex covering ICU, Mustache, Printf, and Positional tokens
-const VARIABLE_REGEX = /(?:\{\{[a-zA-Z0-9_.-]+\}\}|\{[a-zA-Z0-9_.-]+(?:,\s*(?:number|date|time)(?:,[^{}]+)?)?\}|%[0-9]*\$?[a-zA-Z]|%\([a-zA-Z0-9_.-]+\)[a-zA-Z]|\$[0-9]+)/g;
-
-// ICU selector pattern (e.g., {count, plural, ...} or {gender, select, ...})
-const ICU_SELECTOR_REGEX = /\{([a-zA-Z0-9_.-]+)\s*,\s*(?:plural|select|selectordinal)\b/g;
-
 // Bounded in-memory FIFO caches
 const MAX_CACHE_SIZE = 2000;
 const extractVarsCache = new Map<string, string[]>();
@@ -112,30 +107,6 @@ function setBoundedCache<K, V>(map: Map<K, V>, key: K, value: V): void {
   map.set(key, value);
 }
 
-function getIcuPluralRanges(text: string): [number, number][] {
-  const ranges: [number, number][] = [];
-  const regex = new RegExp(ICU_SELECTOR_REGEX.source, 'g');
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const matchedType = match[0].toLowerCase();
-    if (matchedType.includes('plural') || matchedType.includes('selectordinal')) {
-      const startIndex = match.index;
-      let depth = 0;
-      for (let i = startIndex; i < text.length; i++) {
-        if (text[i] === '{') depth++;
-        else if (text[i] === '}') {
-          depth--;
-          if (depth === 0) {
-            ranges.push([startIndex, i]);
-            break;
-          }
-        }
-      }
-    }
-  }
-  return ranges;
-}
-
 /**
  * Tokenize string into variable and plain text parts for UI rendering and inspection
  */
@@ -148,18 +119,12 @@ export function tokenizeVariables(text: string): TokenPart[] {
   let lastIndex = 0;
   const regex = new RegExp(VARIABLE_REGEX.source, 'g');
   let match: RegExpExecArray | null;
+  const icuBlocks = findIcuBlocks(text);
+  const branchStarts = new Set(icuBlocks.flatMap(block => block.branchStarts));
 
   while ((match = regex.exec(text)) !== null) {
-    const token = match[0];
-    const idx = match.index;
-
-    // Skip ICU branch bodies like male{He} or =1{one}
-    if (token.startsWith('{') && !token.startsWith('{{') && idx > 0) {
-      const prevChar = text[idx - 1];
-      if (/[a-zA-Z0-9_=-]/.test(prevChar)) {
-        continue;
-      }
-    }
+    // Skip ICU branch bodies like male{He} or =1 {one}
+    if (branchStarts.has(match.index)) continue;
 
     // Leading plain text
     if (match.index > lastIndex) {
@@ -186,7 +151,9 @@ export function tokenizeVariables(text: string): TokenPart[] {
     });
   }
 
-  const pluralRanges = getIcuPluralRanges(text);
+  const pluralRanges = icuBlocks
+    .filter(block => block.isNumeric && block.end < text.length)
+    .map((block): [number, number] => [block.start, block.end]);
   if (pluralRanges.length > 0) {
     const refined: TokenPart[] = [];
     let currentOffset = 0;
@@ -245,54 +212,7 @@ export function extractVariables(text: string): string[] {
   const cached = extractVarsCache.get(text);
   if (cached !== undefined) return cached;
 
-  const results = new Set<string>();
-
-  // 1. ICU plural / select selector variables & nested # number tokens
-  const icuSelectorRegex = new RegExp(ICU_SELECTOR_REGEX.source, 'g');
-  let icuMatch: RegExpExecArray | null;
-  while ((icuMatch = icuSelectorRegex.exec(text)) !== null) {
-    results.add(`{${icuMatch[1]}}`);
-
-    const matchedType = icuMatch[0].toLowerCase();
-    if (matchedType.includes('plural') || matchedType.includes('selectordinal')) {
-      const startIndex = icuMatch.index;
-      let depth = 0;
-      let endIndex = -1;
-      for (let i = startIndex; i < text.length; i++) {
-        if (text[i] === '{') depth++;
-        else if (text[i] === '}') {
-          depth--;
-          if (depth === 0) {
-            endIndex = i;
-            break;
-          }
-        }
-      }
-      if (endIndex !== -1) {
-        const pluralBody = text.slice(startIndex, endIndex);
-        if (pluralBody.includes('#')) {
-          results.add('#');
-        }
-      }
-    }
-  }
-
-  // 2. General interpolation variables
-  const regex = new RegExp(VARIABLE_REGEX.source, 'g');
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const token = match[0];
-    const idx = match.index;
-    if (token.startsWith('{') && !token.startsWith('{{') && idx > 0) {
-      const prevChar = text[idx - 1];
-      if (/[a-zA-Z0-9_=-]/.test(prevChar)) {
-        continue;
-      }
-    }
-    results.add(token);
-  }
-
-  const res = Array.from(results);
+  const res = parsePlaceholders(text);
   setBoundedCache(extractVarsCache, text, res);
   return res;
 }

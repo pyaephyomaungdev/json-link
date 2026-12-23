@@ -1,66 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 export { isZawgyi, zawgyiToUnicode, unicodeToZawgyi } from './myanmarFont.js';
+import { generateAndroidResources } from './androidXml.js';
 import { isZawgyi } from './myanmarFont.js';
+import { parsePlaceholders } from './placeholders.js';
 
-// Variable Regex Tokenizer (aligned with src/lib/translationEngine.ts)
-const VARIABLE_REGEX =
-  /(?:\{\{[a-zA-Z0-9_.-]+\}\}|\{[a-zA-Z0-9_.-]+(?:,\s*(?:number|date|time)(?:,[^{}]+)?)?\}|%[0-9]*\$?[a-zA-Z]|%\([a-zA-Z0-9_.-]+\)[a-zA-Z]|\$[0-9]+)/g;
-
-const ICU_SELECTOR_REGEX = /\{([a-zA-Z0-9_.-]+)\s*,\s*(?:plural|select|selectordinal)\b/g;
-
-export function extractVariables(text: string): string[] {
-  if (!text || typeof text !== 'string') return [];
-  const results = new Set<string>();
-
-  // 1. ICU plural / select selector variables & nested # number tokens
-  const icuSelectorRegex = new RegExp(ICU_SELECTOR_REGEX.source, 'g');
-  let icuMatch: RegExpExecArray | null;
-  while ((icuMatch = icuSelectorRegex.exec(text)) !== null) {
-    results.add(`{${icuMatch[1]}}`);
-
-    const matchedType = icuMatch[0].toLowerCase();
-    if (matchedType.includes('plural') || matchedType.includes('selectordinal')) {
-      const startIndex = icuMatch.index;
-      let depth = 0;
-      let endIndex = -1;
-      for (let i = startIndex; i < text.length; i++) {
-        if (text[i] === '{') depth++;
-        else if (text[i] === '}') {
-          depth--;
-          if (depth === 0) {
-            endIndex = i;
-            break;
-          }
-        }
-      }
-      if (endIndex !== -1) {
-        const pluralBody = text.slice(startIndex, endIndex);
-        if (pluralBody.includes('#')) {
-          results.add('#');
-        }
-      }
-    }
-  }
-
-  // 2. General interpolation variables
-  const regex = new RegExp(VARIABLE_REGEX.source, 'g');
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const token = match[0];
-    const idx = match.index;
-    if (token.startsWith('{') && !token.startsWith('{{') && idx > 0) {
-      const prevChar = text[idx - 1];
-      const prev = text.slice(Math.max(0, idx - 10), idx);
-      if (/[a-zA-Z0-9_=-]/.test(prevChar) || /(?:=\d+|other|few|many|zero|one)\s+$/i.test(prev)) {
-        continue;
-      }
-    }
-    results.add(token);
-  }
-
-  return Array.from(results);
-}
+export const extractVariables = parsePlaceholders;
 
 export function validateVariables(
   sourceText: string,
@@ -159,6 +104,26 @@ export function scanSourceKeys(srcDir: string): string[] {
   return Array.from(keys);
 }
 
+/** Tool arguments come from an AI client, so cells may be null, numbers or arrays. */
+function toText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+/** Flattens nested locale JSON into dotted keys. Arrays become JSON text. */
+export function flattenObject(obj: Record<string, any>, prefix = ''): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    const fullKey = prefix ? `${prefix}.${key}` : key;
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      Object.assign(result, flattenObject(value, fullKey));
+    } else {
+      result[fullKey] = toText(value);
+    }
+  }
+  return result;
+}
+
 export function lintTranslations(
   items: TranslationItem[],
   languages: string[],
@@ -181,13 +146,13 @@ export function lintTranslations(
       });
     }
 
-    const sourceVal = item[effectiveSource] || '';
+    const sourceVal = toText(item[effectiveSource]);
 
     for (const lang of languages) {
-      const val = item[lang];
+      const val = toText(item[lang]);
 
       // 2. Missing
-      if (val === undefined || val.trim() === '') {
+      if (val.trim() === '') {
         issues.push({
           id: `missing-${item.key}-${lang}`,
           key: item.key,
@@ -225,7 +190,6 @@ export function lintTranslations(
         });
       }
 
-      // 5. Variable mismatch
       // 5. Variable mismatch
       if (lang !== effectiveSource && sourceVal) {
         const vCheck = validateVariables(sourceVal, val);
@@ -358,7 +322,7 @@ export function exportFormat(
   const map: Record<string, string> = {};
   for (const it of items) {
     if (it[lang] !== undefined) {
-      map[it.key] = it[lang] || '';
+      map[it.key] = toText(it[lang]);
     }
   }
 
@@ -372,7 +336,7 @@ export function exportFormat(
     case 'flutter-arb': {
       const arb: Record<string, any> = { '@@locale': lang };
       for (const it of items) {
-        const val = it[lang] || '';
+        const val = toText(it[lang]);
         arb[it.key] = val;
         const vars = extractVariables(val);
         const desc = it.description || '';
@@ -392,24 +356,12 @@ export function exportFormat(
       return JSON.stringify(arb, null, 2);
     }
 
-    case 'android-xml': {
-      let xml = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n';
-      for (const [k, v] of Object.entries(map)) {
-        const sanitized = v
-          .replace(/\\/g, '\\\\')
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/'/g, "\\'")
-          .replace(/"/g, '\\"')
-          .replace(/\n/g, '\\n')
-          .replace(/\r/g, '\\r');
-        const cleanKey = k.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase();
-        xml += `  <string name="${cleanKey}">${sanitized}</string>\n`;
-      }
-      xml += '</resources>\n';
-      return xml;
-    }
+    case 'android-xml':
+      return generateAndroidResources(
+        items
+          .filter(it => it[lang] !== undefined)
+          .map(it => ({ key: it.key, value: toText(it[lang]), description: it.description }))
+      );
 
     case 'ios-strings': {
       let str = `/* Localizable.strings (${lang.toUpperCase()}) - Generated by JSON Link */\n\n`;
@@ -443,7 +395,7 @@ export function exportFormat(
         .filter(it => it.key && it.key.trim())
         .map(it => {
           const src = it['en'] || it.key;
-          const trg = it[lang] || '';
+          const trg = toText(it[lang]);
           const note = it.description ? `\n        <note>${escapeXml(it.description)}</note>` : '';
           return `      <trans-unit id="${escapeXml(it.key)}">${note}\n        <source>${escapeXml(src)}</source>\n        <target>${escapeXml(trg)}</target>\n      </trans-unit>`;
         })
@@ -465,7 +417,7 @@ export function exportFormat(
             : '';
           const keyRef = `#: ${it.key.replace(/[\r\n]+/g, ' ')}\n`;
           const srcText = it['en'] || it.key;
-          const trgText = it[lang] || '';
+          const trgText = toText(it[lang]);
           return `${comment}${keyRef}msgid "${escapePo(srcText)}"\nmsgstr "${escapePo(trgText)}"\n`;
         })
         .join('\n');

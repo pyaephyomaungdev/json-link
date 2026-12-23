@@ -17,4 +17,6 @@ npm run verify && npm run build
 ## Key Invariants
 - **Self-hosted fonts & zero-telemetry CSP**: Never introduce Google Fonts `<link>` tags or external font CDNs in `index.html`, `src/`, or `packages/vite-plugin/src/dashboardHtml.ts`. `scripts/seo.test.mjs` and `public/_headers` enforce `font-src 'self'` and `script-src 'self'`.
 - **Prototype-pollution & path-containment safety**: Any `unflattenObject` implementation must guard `__proto__`, `constructor`, and `prototype`; any disk read/write endpoint (`vite-plugin`, `mcp`) must enforce directory containment and `isValidLanguageCode`.
+- **Shared modules**: `myanmarFont.ts`, `placeholders.ts` and `androidXml.ts` live in `src/lib/`; the copies in `mcp/src` and `packages/vite-plugin/src` are generated. Edit the original and run `npm run sync:shared`.
+- **User files on disk**: `writeLocalesToDisk` must never overwrite a locale file it could not parse, delete a language the user did not remove, or change the type or structure of unedited values.
 - **Release checklist**: When bumping versions, update `package.json`, `package-lock.json`, `CHANGELOG.md`, `AboutPage.tsx`, `DocsPage.tsx`, `ChangelogPage.tsx`, `README.md`, and the corresponding version tests.

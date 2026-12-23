@@ -29,10 +29,26 @@ export function getPeerInitials(name: string): string {
   return '??';
 }
 
-export const DEFAULT_SIGNALING_SERVERS = [
+const PUBLIC_SIGNALING_SERVERS = [
   'wss://y-webrtc.fly.dev',
   'wss://y-webrtc-signaling.fly.dev',
 ];
+
+export function parseSignalingUrls(value: string | undefined): string[] {
+  return (value ?? '')
+    .split(',')
+    .map(url => url.trim())
+    .filter(url => /^wss?:\/\//.test(url));
+}
+
+/**
+ * Set VITE_SIGNALING_URLS at build time (comma-separated) to use your own relay from
+ * workers/. The shared public relays are only used when it is not set.
+ */
+const configuredServers = parseSignalingUrls(import.meta.env?.VITE_SIGNALING_URLS);
+
+export const DEFAULT_SIGNALING_SERVERS =
+  configuredServers.length > 0 ? configuredServers : PUBLIC_SIGNALING_SERVERS;
 
 /**
  * Resolves the optimal signaling servers for the current environment.

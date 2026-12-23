@@ -109,11 +109,11 @@ export function ChangelogPage({
 }: ChangelogPageProps) {
   const [selectedCategory, setSelectedCategory] = useState<ChangelogCategory | 'All'>('All');
 
-  const releases = useMemo(() => parseChangelogMarkdown(rawChangelog), []);
+  const releases = useMemo(() => parseChangelogMarkdown(rawChangelog).filter(release => !release.isUnreleased), []);
 
   const latestReleasedVersion = useMemo(() => {
     const released = releases.find(r => !r.isUnreleased);
-    return released ? `v${released.version}` : 'v1.2.3';
+    return released ? `v${released.version}` : 'v1.2.4';
   }, [releases]);
 
   const availableCategories = useMemo(() => {

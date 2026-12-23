@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readLocalesFromDisk } from './fsUtils.js';
+import { isZawgyi } from './myanmarFont.js';
+import { parsePlaceholders } from './placeholders.js';
 
 export interface LintIssue {
   type:
+    | 'invalid_json'
     | 'missing_key'
     | 'empty_translation'
     | 'placeholder_mismatch'
@@ -37,60 +40,9 @@ export interface LintResult {
  * Mustache ({{name}}), Printf (%s, %1$s, %(user)s), and Positional ($1) syntaxes.
  */
 export function extractPlaceholders(text: string): string[] {
-  if (!text || typeof text !== 'string') return [];
-  const results = new Set<string>();
-
-  // 1. ICU plural/select selector: {count, plural, ...} -> 'count' (+ '#' if plural body uses '#')
-  const icuSelectorRegex = /\{([a-zA-Z0-9_.-]+)\s*,\s*(?:plural|select|selectordinal)\b/gi;
-  let icuMatch: RegExpExecArray | null;
-  while ((icuMatch = icuSelectorRegex.exec(text)) !== null) {
-    results.add(icuMatch[1]);
-
-    const matchedType = icuMatch[0].toLowerCase();
-    if (matchedType.includes('plural') || matchedType.includes('selectordinal')) {
-      const startIndex = icuMatch.index;
-      let depth = 0;
-      let endIndex = -1;
-      for (let i = startIndex; i < text.length; i++) {
-        if (text[i] === '{') depth++;
-        else if (text[i] === '}') {
-          depth--;
-          if (depth === 0) {
-            endIndex = i;
-            break;
-          }
-        }
-      }
-      if (endIndex !== -1 && text.slice(startIndex, endIndex).includes('#')) {
-        results.add('#');
-      }
-    }
-  }
-
-  // 2. General placeholders: {{mustache}}, {icu}, {amount, number, currency}, %s, %1$s, %(user)s, $1
-  const variableRegex =
-    /(?:\{\{[a-zA-Z0-9_.-]+\}\}|\{[a-zA-Z0-9_.-]+(?:,\s*(?:number|date|time)(?:,[^{}]+)?)?\}|%[0-9]*\$?[a-zA-Z]|%\([a-zA-Z0-9_.-]+\)[a-zA-Z]|\$[0-9]+)/g;
-  let match: RegExpExecArray | null;
-  while ((match = variableRegex.exec(text)) !== null) {
-    const token = match[0];
-    const idx = match.index;
-    if (token.startsWith('{') && !token.startsWith('{{') && idx > 0) {
-      const prevChar = text[idx - 1];
-      const prev = text.slice(Math.max(0, idx - 10), idx);
-      // Skip ICU branch subclauses like "=1 {One}", "other {Many}", or "male{He}"
-      if (/[a-zA-Z0-9_=-]/.test(prevChar) || /(?:=\d+|other|few|many|zero|one)\s+$/i.test(prev)) {
-        continue;
-      }
-    }
-
-    if (token.startsWith('{') && !token.startsWith('{{')) {
-      results.add(token.slice(1, -1));
-    } else {
-      results.add(token);
-    }
-  }
-
-  return Array.from(results);
+  return parsePlaceholders(text).map(token =>
+    token.startsWith('{') && !token.startsWith('{{') ? token.slice(1, -1) : token
+  );
 }
 
 function formatPlaceholder(p: string): string {
@@ -103,13 +55,7 @@ function formatPlaceholder(p: string): string {
 /**
  * Detects legacy Zawgyi encoding patterns in Burmese text
  */
-export function isZawgyiDetected(text: string): boolean {
-  if (!text || typeof text !== 'string') return false;
-  // Specific Zawgyi ordering: e-vowel preceding consonant or tall-aa misplacement
-  const zawgyiPattern = /[\u1031\u103b\u107e\u107f\u1080\u1081\u1082\u1083\u1084][\u1000-\u1021]/;
-  const zawgyiKinzi = /\u1064/;
-  return zawgyiPattern.test(text) || zawgyiKinzi.test(text);
-}
+export const isZawgyiDetected = isZawgyi;
 
 /**
  * Finds the project's localization directory automatically
@@ -221,10 +167,16 @@ export function runLint(
     };
   }
 
-  const { languages, records } = readLocalesFromDisk(localesDir);
-  const issues: LintIssue[] = [];
+  const { languages, records, invalidFiles } = readLocalesFromDisk(localesDir);
+  const issues: LintIssue[] = invalidFiles.map(fileName => ({
+    type: 'invalid_json',
+    severity: 'error',
+    key: '*',
+    language: fileName.replace(/\.json$/, ''),
+    message: `${fileName} is not a valid JSON object and was not checked`,
+  }));
 
-  if (languages.length === 0) {
+  if (languages.length === 0 && invalidFiles.length === 0) {
     return {
       success: false,
       totalKeys: 0,

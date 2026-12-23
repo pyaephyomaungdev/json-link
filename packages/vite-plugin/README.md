@@ -61,7 +61,7 @@ export default defineConfig({
       localesDir: './src/locales', // path to translation files
       route: '/__jsonlink',        // dashboard route
       indent: 2,                   // JSON spacing
-      nested: false,               // flat keys vs nested objects
+      // nested: true,             // force nested (true) or flat (false) JSON; unset keeps each file as it is
     }),
   ],
 });

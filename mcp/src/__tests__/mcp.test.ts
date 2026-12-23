@@ -64,6 +64,12 @@ describe('@jsonlink/mcp server & tools', () => {
     it('skips ICU branch subclauses while extracting outer selector and nested #', () => {
       expect(extractVariables('{count, plural, one{# item} other{# items}}')).toEqual(['{count}', '#']);
       expect(extractVariables('{gender, select, male{He} other{They}}')).toEqual(['{gender}']);
+      expect(extractVariables('{n, plural, one {Item} two {Pair} other {# of {total}}}')).toEqual([
+        '{n}',
+        '#',
+        '{total}',
+      ]);
+      expect(extractVariables('Only one {item} left, id{id}')).toEqual(['{item}', '{id}']);
     });
   });
 
@@ -82,6 +88,32 @@ describe('@jsonlink/mcp server & tools', () => {
   });
 
   describe('handleToolCall', () => {
+    it('lints nested locale files from JSONLINK_WORKSPACE, not the current directory', () => {
+      fs.writeFileSync(
+        path.join(tempDir, 'en.json'),
+        JSON.stringify({ auth: { title: ' Hi', empty: null }, tips: ['a'] })
+      );
+      process.env.JSONLINK_WORKSPACE = tempDir;
+      try {
+        const report = handleToolCall('lint_translations', { filePath: 'en.json' });
+        expect(report.totalKeys).toBe(3);
+        expect(report.issues.map((i: any) => [i.key, i.category])).toEqual([
+          ['auth.title', 'whitespace'],
+          ['auth.empty', 'missing'],
+        ]);
+      } finally {
+        delete process.env.JSONLINK_WORKSPACE;
+      }
+    });
+
+    it('treats null cells as missing and accepts non-string cells', () => {
+      const report = handleToolCall('lint_translations', {
+        items: [{ key: 'a', en: 'Hi', my: null }, { key: 'b', en: 5, my: 5 }],
+        languages: ['en', 'my'],
+      });
+      expect(report.issues.map((i: any) => i.category)).toEqual(['missing']);
+    });
+
     it('parses JSON containing XML/PO snippets as JSON rather than misclassifying', () => {
       const jsonContent = JSON.stringify({
         hint: 'Use <string name="x">foo</string> or msgid "a" msgstr "b"',

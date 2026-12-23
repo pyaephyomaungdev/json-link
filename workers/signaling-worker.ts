@@ -8,80 +8,32 @@
  * - Deploy via `npx wrangler deploy`
  */
 
+import { SignalingRelay, isAllowedOrigin } from './relay';
+
 export interface Env {
   SIGNALING_ROOMS: DurableObjectNamespace;
+  /** Comma-separated origins allowed to connect. Leave empty to accept every origin. */
+  ALLOWED_ORIGINS?: string;
 }
 
 export class SignalingRoom {
-  state: DurableObjectState;
-  sessions: Map<WebSocket, Set<string>>;
-
-  constructor(state: DurableObjectState) {
-    this.state = state;
-    this.sessions = new Map();
-  }
+  private relay = new SignalingRelay();
 
   async fetch(_request: Request): Promise<Response> {
-    const webSocketPair = new WebSocketPair();
-    const [client, server] = Object.values(webSocketPair);
+    if (this.relay.isFull) {
+      return new Response('Signaling relay is at capacity', { status: 503 });
+    }
 
+    const [client, server] = Object.values(new WebSocketPair());
     server.accept();
-    const subscribedTopics = new Set<string>();
-    this.sessions.set(server, subscribedTopics);
+    this.relay.connect(server);
 
-    server.addEventListener('message', (event) => {
-      try {
-        const raw = typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data as ArrayBuffer);
-        const message = JSON.parse(raw);
-
-        if (!message || !message.type) return;
-
-        switch (message.type) {
-          case 'subscribe':
-            (message.topics || []).forEach((topic: string) => {
-              subscribedTopics.add(topic);
-            });
-            break;
-          case 'unsubscribe':
-            (message.topics || []).forEach((topic: string) => {
-              subscribedTopics.delete(topic);
-            });
-            break;
-          case 'publish':
-            if (message.topic) {
-              let count = 0;
-              for (const [ws, subs] of this.sessions.entries()) {
-                if (subs.has(message.topic)) {
-                  count++;
-                  try {
-                    ws.send(JSON.stringify(message));
-                  } catch {
-                    ws.close();
-                  }
-                }
-              }
-              message.clients = count;
-            }
-            break;
-          case 'ping':
-            server.send(JSON.stringify({ type: 'pong' }));
-            break;
-        }
-      } catch {
-        // Ignore malformed payloads
-      }
-    });
-
-    const closeHandler = () => {
-      this.sessions.delete(server);
-    };
+    server.addEventListener('message', event => this.relay.receive(server, event.data));
+    const closeHandler = () => this.relay.disconnect(server);
     server.addEventListener('close', closeHandler);
     server.addEventListener('error', closeHandler);
 
-    return new Response(null, {
-      status: 101,
-      webSocket: client,
-    });
+    return new Response(null, { status: 101, webSocket: client });
   }
 }
 
@@ -96,6 +48,10 @@ export default {
           headers: { 'Content-Type': 'text/plain; charset=utf-8' },
         }
       );
+    }
+
+    if (!isAllowedOrigin(request.headers.get('Origin'), env.ALLOWED_ORIGINS)) {
+      return new Response('Origin not allowed', { status: 403 });
     }
 
     const id = env.SIGNALING_ROOMS.idFromName('global-signaling-relay');

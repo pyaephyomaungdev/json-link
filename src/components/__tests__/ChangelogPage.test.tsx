@@ -22,6 +22,7 @@ describe('ChangelogPage', () => {
     render(<ChangelogPage {...defaultProps} />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Changelog' })).not.toBeNull();
+    expect(screen.getAllByText('v1.2.4').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('v1.2.3').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('v1.2.2').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('v1.2.1').length).toBeGreaterThanOrEqual(1);

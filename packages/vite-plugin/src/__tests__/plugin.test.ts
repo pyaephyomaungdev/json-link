@@ -115,9 +115,9 @@ describe('Vite Plugin fsUtils & Middleware', () => {
       const updatedRecords = [
         { key: 'app.title', en: 'App Updated', ja: 'アプリ' },
       ];
-      writeLocalesToDisk(localesDir, updatedRecords, ['en', 'ja'], false, 2);
+      writeLocalesToDisk(localesDir, updatedRecords, ['en', 'ja'], false, 2, { removedLanguages: ['my'] });
 
-      // Verify my.json was removed from disk because 'my' is no longer in languages
+      // Verify my.json was removed from disk because the user deleted 'my'
       expect(fs.existsSync(path.join(localesDir, 'my.json'))).toBe(false);
       expect(fs.existsSync(path.join(localesDir, 'ja.json'))).toBe(true);
 
@@ -127,6 +127,75 @@ describe('Vite Plugin fsUtils & Middleware', () => {
       expect(dtsContent).not.toContain('"auth.welcome"');
       expect(dtsContent).toContain('"en" | "ja"');
       expect(dtsContent).not.toContain('"my"');
+    });
+
+    describe('preserving files on disk', () => {
+      let dir: string;
+      const read = (lang: string) => fs.readFileSync(path.join(dir, `${lang}.json`), 'utf-8');
+      const write = (lang: string, data: unknown) =>
+        fs.writeFileSync(
+          path.join(dir, `${lang}.json`),
+          typeof data === 'string' ? data : JSON.stringify(data, null, 2) + '\n'
+        );
+
+      beforeEach(() => {
+        dir = path.join(tempDir, 'locales-preserve');
+        fs.mkdirSync(dir, { recursive: true });
+      });
+
+      it('leaves files byte-identical when nothing was edited', () => {
+        write('en', { nav: { home: 'Home', tips: ['a', 'b'] }, max: 5, on: true, none: null, empty: {}, 'x.y': 'lit' });
+        write('my', { nav: { home: 'ပင်မ' } });
+        const before = [read('en'), read('my')];
+
+        const { records, languages } = readLocalesFromDisk(dir);
+        writeLocalesToDisk(dir, records, languages);
+
+        expect([read('en'), read('my')]).toEqual(before);
+      });
+
+      it('changes only the edited value and nests new keys in nested files', () => {
+        write('en', { nav: { home: 'Home', tips: ['a', 'b'] }, max: 5 });
+        const { records, languages } = readLocalesFromDisk(dir);
+        records.find(r => r.key === 'nav.home')!.en = 'Start';
+        records.find(r => r.key === 'nav.tips')!.en = '["a","c"]';
+        records.push({ key: 'nav.about', en: 'About' });
+        writeLocalesToDisk(dir, records, languages);
+
+        expect(JSON.parse(read('en'))).toEqual({
+          nav: { home: 'Start', tips: ['a', 'c'], about: 'About' },
+          max: 5,
+        });
+      });
+
+      it('never overwrites a file with a JSON syntax error', () => {
+        const broken = '{"nav":{"home":"ပင်မ"},}';
+        write('en', { title: 'App' });
+        write('my', broken);
+
+        const { records, languages, invalidFiles } = readLocalesFromDisk(dir);
+        expect(languages).toEqual(['en']);
+        expect(invalidFiles).toEqual(['my.json']);
+
+        const { skippedFiles } = writeLocalesToDisk(dir, records, ['en', 'my']);
+        expect(skippedFiles).toEqual(['my.json']);
+        expect(read('my')).toBe(broken);
+      });
+
+      it('keeps locale files that are missing from the payload', () => {
+        write('en', { title: 'App' });
+        write('ja', { title: 'アプリ' });
+        writeLocalesToDisk(dir, [{ key: 'title', en: 'App 2' }], ['en']);
+        expect(JSON.parse(read('ja'))).toEqual({ title: 'アプリ' });
+      });
+
+      it('keeps both keys when one is a prefix of the other', () => {
+        for (const keys of [['a', 'a.b'], ['a.b', 'a']]) {
+          write('en', {});
+          writeLocalesToDisk(dir, keys.map(key => ({ key, en: key })), ['en'], true);
+          expect(readLocalesFromDisk(dir).records.map(r => r.key).sort()).toEqual(['a', 'a.b']);
+        }
+      });
     });
 
     it('does not overwrite a custom i18n.ts that lacks the JSON Link marker', () => {

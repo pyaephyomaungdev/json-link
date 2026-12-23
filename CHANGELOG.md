@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.4] - 2026-12-23
+
+### Added
+- **Android Plurals & Arrays**: `<plurals>` and `<string-array>` items are imported as `name[one]` and `name[0]` keys and exported in their original form, in the app and `@jsonlink/mcp`.
+- **Own Signaling Relay**: `VITE_SIGNALING_URLS` replaces the public relays, and the Cloudflare Worker now limits message size, message rate, topics, and connections, with an optional `ALLOWED_ORIGINS` list.
+- **Package Publishing**: Added a workflow that publishes new package versions to npm, an install test for the packed packages, and Dependabot.
+
+### Changed
+- **`@jsonlink/vite-plugin` Keeps File Structure**: With `nested` unset, each locale file stays nested or flat as it is on disk. Set `nested: false` to get the previous flat output.
+- **Live Collaboration Format**: Rooms now sync each cell separately. All participants need to reload the app to join the same room.
+
+### Fixed
+- **Devtool Data Loss**: Saving no longer empties locale files that contain a JSON syntax error, turns arrays and numbers into strings, fills missing keys with empty text, or deletes locale files the user did not remove.
+- **Lost Collaboration Edits**: Edits to different languages of the same key are both kept, and `maxLength` and `contextUrl` are synced.
+- **`@jsonlink/mcp` via npx**: The server now starts when it is launched through its bin link. `lint_translations` reads nested JSON, accepts empty cells, and resolves paths from `JSONLINK_WORKSPACE`.
+- **Zawgyi False Positives**: `jsonlink lint` no longer reports Unicode words such as နေရာ as Zawgyi.
+- **YAML Import & Export**: YAML is read with a full parser, so comments, escapes, folded text, and lists are handled. Exported values that need quotes now have them.
+- **ICU Branches**: Branch text such as `one {Item}` is no longer reported as a variable.
+
+### Security
+- **OAuth Page Caching**: The service worker no longer caches `/api/` responses. The GitHub sign-in page, which contains an access token, was being stored; existing caches are deleted on update.
+
+---
+
 ## [1.2.3] - 2026-12-17
 
 ### Added

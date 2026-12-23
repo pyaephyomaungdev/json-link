@@ -1,4 +1,6 @@
+import { FAILSAFE_SCHEMA, load as loadYaml } from 'js-yaml';
 import { TranslationItem } from '@/types';
+import { parseAndroidResources } from './androidXml';
 
 export interface KeyCollisionEntry {
   pointer: string;
@@ -578,34 +580,18 @@ export async function parseSpreadsheet(data: ArrayBuffer): Promise<{ items: Tran
 }
 
 /**
- * Parses Android strings.xml content into { [langCode]: { key: value } }
- * Matches <string name="key">value</string>
+ * Parses Android strings.xml content into { [langCode]: { key: value } }.
+ * Plurals and arrays use the key notation described in androidXml.ts.
  */
 export function parseAndroidXml(
   content: string,
   filename: string
 ): { [langCode: string]: Record<string, string> } {
   const result: Record<string, string> = {};
-  // Match <string ... name="key" ...>value</string> supporting any attribute ordering and extra attributes
-  const regex = /<string\s+[^>]*?name="([^"]+)"[^>]*>([\s\S]*?)<\/string>/gi;
-  let match;
-  while ((match = regex.exec(content)) !== null) {
-    const key = match[1].trim();
-    const entityMap: Record<string, string> = {
-      '&lt;': '<',
-      '&gt;': '>',
-      '&amp;': '&',
-      '&quot;': '"',
-      '&apos;': "'",
-    };
-    let val = match[2]
-      .replace(/&(?:lt|gt|amp|quot|apos);/g, m => entityMap[m] || m)
-      .replace(/\\(['"\\n\\])/g, (_, ch) => (ch === 'n' ? '\n' : ch));
-    result[key] = val;
+  for (const { key, value } of parseAndroidResources(content)) {
+    result[key] = value;
   }
-
-  const lang = inferLanguageFromFilename(filename);
-  return { [lang]: result };
+  return { [inferLanguageFromFilename(filename)]: result };
 }
 
 /**
@@ -643,87 +629,30 @@ export function parseIosStrings(
 }
 
 /**
- * Parses simple or indented YAML key-value pairs while tracking RFC 6901 pointer paths
- * and detecting flattened-key collisions (e.g. nested `checkout.title` vs literal `checkout.title`).
+ * Parses YAML while tracking RFC 6901 pointer paths and detecting flattened-key collisions
+ * (e.g. nested `checkout.title` vs literal `checkout.title`). Lists become JSON text, the
+ * same as arrays in JSON files.
  */
 export function parseYamlFileWithReport(
   content: string,
   filename: string
 ): ParsedJsonResult {
-  const lines = content.split('\n');
-  const flat: Record<string, string> = {};
-  const rawSources: Record<string, KeyCollisionEntry[]> = {};
-  const stack: { indent: number; key: string }[] = [];
-  let multilineSegments: string[] | null = null;
-  let multilineIndent = 0;
-  const multilineLines: string[] = [];
-
-  const recordEntry = (segments: string[], value: string) => {
-    const fullKey = segments.join('.');
-    const pointer = '/' + segments.map(escapeJsonPointerSegment).join('/');
-    flat[fullKey] = value;
-    if (!rawSources[fullKey]) {
-      rawSources[fullKey] = [];
-    }
-    rawSources[fullKey].push({ pointer, value, fileName: filename });
-  };
-
-  for (const rawLine of lines) {
-    // Check if we are collecting multiline scalar
-    if (multilineSegments !== null) {
-      const lineIndent = rawLine.search(/\S/);
-      if (lineIndent > multilineIndent) {
-        multilineLines.push(rawLine.trim());
-        continue;
-      } else if (!rawLine.trim()) {
-        multilineLines.push('');
-        continue;
-      } else {
-        recordEntry(multilineSegments, multilineLines.join('\n').trimEnd());
-        multilineSegments = null;
-        multilineLines.length = 0;
-      }
-    }
-
-    // skip comments and empty lines
-    if (/^\s*#/.test(rawLine) || !rawLine.trim()) continue;
-
-    const indent = rawLine.search(/\S/);
-    const trimmed = rawLine.trim();
-
-    const colonIdx = trimmed.indexOf(':');
-    if (colonIdx === -1) continue;
-
-    const keyPart = trimmed.slice(0, colonIdx).trim().replace(/^['"]|['"]$/g, '');
-    let valPart = trimmed.slice(colonIdx + 1).trim();
-
-    // pop stack
-    while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
-      stack.pop();
-    }
-
-    if (/^(\||>)[-+]?$/.test(valPart)) {
-      // It's a multiline block scalar (e.g. |- or >)
-      multilineSegments = [...stack.map(s => s.key), keyPart];
-      multilineIndent = indent;
-      multilineLines.length = 0;
-    } else if (valPart === '') {
-      // It's a parent key
-      stack.push({ indent, key: keyPart });
-    } else {
-      // Strip quotes
-      if (
-        (valPart.startsWith('"') && valPart.endsWith('"')) ||
-        (valPart.startsWith("'") && valPart.endsWith("'"))
-      ) {
-        valPart = valPart.slice(1, -1);
-      }
-      recordEntry([...stack.map(s => s.key), keyPart], valPart);
-    }
+  let parsed: unknown;
+  try {
+    // The failsafe schema keeps every scalar as written, so `no` and `1.10` stay text.
+    parsed = loadYaml(content, { schema: FAILSAFE_SCHEMA, json: true });
+  } catch (err: any) {
+    throw new Error(`Invalid YAML in ${filename}: ${err?.message || 'could not be parsed'}`);
   }
-
-  if (multilineSegments !== null) {
-    recordEntry(multilineSegments, multilineLines.join('\n').trimEnd());
+  const root =
+    parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, any>)
+      : {};
+  const { flat, sources: rawSources } = flattenObjectWithCollisions(root);
+  for (const entries of Object.values(rawSources)) {
+    entries.forEach(entry => {
+      entry.fileName = filename;
+    });
   }
 
   let targetLang = inferLanguageFromFilename(filename);
@@ -775,7 +704,7 @@ export function parseYamlFileWithReport(
 }
 
 /**
- * Parses simple or indented YAML key-value pairs into { [langCode]: { key: value } }
+ * Parses YAML into { [langCode]: { key: value } }
  */
 export function parseYamlFile(
   content: string,
