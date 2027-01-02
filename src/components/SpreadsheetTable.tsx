@@ -1390,6 +1390,7 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
 
                       {/* Translation Key Column */}
                       {(() => {
+                        const contextUrl = sanitizeContextUrl(item.contextUrl);
                         const keyPeer = collabPeers?.find(p => p.activeCell?.key === item.key && p.activeCell?.field === 'key');
 
                         return (
@@ -1452,18 +1453,22 @@ export const SpreadsheetTable: React.FC<SpreadsheetTableProps> = ({
                                   {item.key}
                                 </span>
                                 <span className="inline-flex items-center gap-1 shrink-0">
-                                  {sanitizeContextUrl(item.contextUrl) && (
-                                    <a
-                                      href={sanitizeContextUrl(item.contextUrl)}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={e => e.stopPropagation()}
+                                  {contextUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={event => {
+                                        event.stopPropagation();
+                                        const destination = new URL(contextUrl);
+                                        if (window.confirm(`Open external site ${destination.origin}?\n\n${destination.href}`)) {
+                                          window.open(destination.href, '_blank', 'noopener,noreferrer');
+                                        }
+                                      }}
                                       className="p-0.5 rounded text-primary hover:bg-primary/10 transition-colors"
-                                      title={`Open context link: ${item.contextUrl}`}
+                                      title={`Open context link: ${contextUrl}`}
                                       aria-label={`Open context link for ${item.key}`}
                                     >
                                       <ExternalLink className="size-3" />
-                                    </a>
+                                    </button>
                                   )}
                                   <Pencil className="size-3 text-muted-foreground/40 opacity-0 group-hover/keycell:opacity-100 transition-opacity shrink-0" />
                                 </span>
