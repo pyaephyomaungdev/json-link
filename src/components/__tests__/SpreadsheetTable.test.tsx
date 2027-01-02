@@ -7,6 +7,7 @@ import { TranslationItem } from '@/types';
 describe('SpreadsheetTable', () => {
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.clearAllMocks();
   });
 
@@ -39,6 +40,22 @@ describe('SpreadsheetTable', () => {
     onOpenAiTranslate: vi.fn(),
     onUpdateRowStatus: vi.fn(),
   };
+
+  it('requires confirmation of the external context destination before opening it', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    render(<SpreadsheetTable {...defaultProps} items={[
+      { ...mockItems[0], contextUrl: 'https://Example.org/mock up' },
+      { ...mockItems[1], contextUrl: 'file:///example' },
+    ]} />);
+    const buttons = screen.getAllByRole('button', { name: /Open context link/ });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('https://example.org/mock%20up'));
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(buttons[0]);
+    expect(open).toHaveBeenCalledWith('https://example.org/mock%20up', '_blank', 'noopener,noreferrer');
+  });
 
   it('renders spreadsheet headers and row keys', () => {
     render(<SpreadsheetTable {...defaultProps} />);
